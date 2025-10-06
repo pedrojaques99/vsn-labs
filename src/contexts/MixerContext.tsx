@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useContext, useState, useRef, useCallback, useEffect } from 'react'
+import { supabase } from '@/lib/supabase'
 
 // Types
 export interface MediaPlayer {
@@ -25,14 +26,14 @@ export interface MediaPlayer {
   currentPlaylistIndex?: number
 }
 
-interface YouTubePlayer {
+export interface YouTubePlayer {
   setVolume(volume: number): void
   playVideo(): void
   pauseVideo(): void
   seekTo(seconds: number): void
   getPlayerState(): number
   getCurrentTime(): number
-  getDuration(): number
+
   destroy(): void
 }
 
@@ -50,6 +51,8 @@ interface MixerContextType {
   toggleGlobalPlay: () => void
   toggleLoop: (playerId: string) => void
   reloadPlayer: (playerId: string) => void
+  
+  // Auto-save removed
   
   // Refs
   playerRefs: React.MutableRefObject<{ [key: string]: YouTubePlayer }>
@@ -79,7 +82,14 @@ export function MixerProvider({ children }: { children: React.ReactNode }) {
   const playerRefs = useRef<{ [key: string]: YouTubePlayer }>({})
   const audioRefs = useRef<{ [key: string]: HTMLAudioElement }>({})
 
-  // Load YouTube IFrame API
+  // Auto-save state removed
+
+  // Auto-save hook
+  // Auto-save functionality removed
+
+  // Auto-save functions removed
+
+  // Load YouTube IFrame API with improved error handling
   const loadYouTubeAPI = useCallback(() => {
     if (typeof window === 'undefined') return
 
@@ -93,115 +103,89 @@ export function MixerProvider({ children }: { children: React.ReactNode }) {
       return
     }
 
+    // Suppress postMessage warnings by overriding console.warn temporarily
+    const originalWarn = console.warn
+    console.warn = (...args) => {
+      const message = args[0]
+      if (typeof message === 'string' && (
+        (message.includes('postMessage') && message.includes('target origin')) ||
+        message.includes('recipient window') ||
+        message.includes('DOMWindow')
+      )) {
+        // Suppress YouTube postMessage warnings
+        return
+      }
+      originalWarn.apply(console, args)
+    }
+
     const tag = document.createElement('script')
     tag.src = 'https://www.youtube.com/iframe_api'
+    tag.onload = () => {
+      // Restore original console.warn after API loads
+      setTimeout(() => {
+        console.warn = originalWarn
+        setIsYouTubeAPILoaded(true)
+      }, 1000)
+    }
+    tag.onerror = () => {
+      console.error('Failed to load YouTube IFrame API')
+      console.warn = originalWarn
+    }
+
     const firstScriptTag = document.getElementsByTagName('script')[0]
     firstScriptTag.parentNode?.insertBefore(tag, firstScriptTag)
-
-    window.onYouTubeIframeAPIReady = () => {
-      setIsYouTubeAPILoaded(true)
-    }
   }, [])
 
-  // Get active players (those with content)
+  // Get active players (non-empty slots)
   const getActivePlayers = useCallback(() => {
-    return players.filter(player => player.url || player.fileName)
+    return players.filter(player => player.url && player.url.trim() !== '')
   }, [players])
 
   // Check if there's any active content
-  const hasActiveContent = useCallback(() => {
-    return players.some(player => player.url || player.fileName)
-  }, [players])
+  const hasActiveContentCheck = useCallback(() => {
+    return getActivePlayers().length > 0
+  }, [getActivePlayers])
 
-  // Global play/pause toggle
+  // Toggle global play/pause
   const toggleGlobalPlay = useCallback(() => {
-    const newPlayingState = !isGlobalPlaying
-    setIsGlobalPlaying(newPlayingState)
-    
-    players.forEach(player => {
-      if (!player.url && !player.fileName) return
-      
-      if (player.type === 'youtube' && playerRefs.current[player.id]) {
-        if (newPlayingState) {
-          playerRefs.current[player.id].playVideo()
-        } else {
-          playerRefs.current[player.id].pauseVideo()
-        }
-      } else if (player.type === 'audio' && audioRefs.current[player.id]) {
-        if (newPlayingState) {
-          audioRefs.current[player.id].play()
-        } else {
-          audioRefs.current[player.id].pause()
-        }
-      }
-    })
-  }, [isGlobalPlaying, players])
+    setIsGlobalPlaying(prev => !prev)
+  }, [])
 
   // Toggle loop for specific player
   const toggleLoop = useCallback((playerId: string) => {
-    setPlayers(prev => 
-      prev.map(p => 
-        p.id === playerId ? { ...p, isLooping: !p.isLooping } : p
-      )
-    )
-  }, [setPlayers])
+    setPlayers(prev => prev.map(player => 
+      player.id === playerId 
+        ? { ...player, isLooping: !player.isLooping }
+        : player
+    ))
+  }, [])
 
-  // Reload player (restart from beginning and resume playing)
+  // Reload specific player
   const reloadPlayer = useCallback((playerId: string) => {
-    const player = players.find(p => p.id === playerId)
-    if (!player) return
+    // This will trigger a re-render of the specific player component
+    setPlayers(prev => [...prev])
+  }, [])
 
-    const wasPlaying = player.isPlaying
-
-    // Pause if playing
-    if (wasPlaying) {
-      if (player.type === 'youtube' && playerRefs.current[playerId]) {
-        playerRefs.current[playerId].pauseVideo()
-      } else if (player.type === 'audio' && audioRefs.current[playerId]) {
-        audioRefs.current[playerId].pause()
-      }
-    }
-
-    // Seek to beginning
-    if (player.type === 'youtube' && playerRefs.current[playerId]) {
-      playerRefs.current[playerId].seekTo(0)
-    } else if (player.type === 'audio' && audioRefs.current[playerId]) {
-      audioRefs.current[playerId].currentTime = 0
-    }
-
-    // Resume playing if it was playing before
-    if (wasPlaying) {
-      setTimeout(() => {
-        if (player.type === 'youtube' && playerRefs.current[playerId]) {
-          playerRefs.current[playerId].playVideo()
-        } else if (player.type === 'audio' && audioRefs.current[playerId]) {
-          audioRefs.current[playerId].play()
-        }
-      }, 100) // Small delay to ensure seek completes
-    }
-
-    // Update player state - keep playing state if it was playing
-    setPlayers(prev => 
-      prev.map(p => 
-        p.id === playerId ? { ...p, isPlaying: wasPlaying, currentTime: 0 } : p
-      )
-    )
-  }, [players, setPlayers])
-
-  // Apply global volume changes
+  // Apply global volume to all players
   const applyGlobalVolume = useCallback((volume: number) => {
     players.forEach(player => {
-      if (!player.url && !player.fileName) return
+      const finalVolume = (player.volume * volume) / 100
       
-      const finalVolume = (volume / 100) * (player.volume / 100) * 100
+      // Check if YouTube player exists and is ready
+      if (playerRefs.current[player.id] && typeof playerRefs.current[player.id].setVolume === 'function') {
+        try {
+          playerRefs.current[player.id].setVolume(finalVolume)
+        } catch (error) {
+          // Player not ready yet, ignore silently
+          console.log(`Player ${player.id} not ready for volume change`)
+        }
+      }
       
-      if (player.type === 'youtube' && playerRefs.current[player.id]) {
-        playerRefs.current[player.id].setVolume(finalVolume)
-      } else if (player.type === 'audio' && audioRefs.current[player.id]) {
+      if (audioRefs.current[player.id]) {
         audioRefs.current[player.id].volume = finalVolume / 100
       }
     })
-  }, [players])
+  }, [players, playerRefs, audioRefs])
 
   // Set global volume with immediate application
   const setGlobalVolumeValue = useCallback((volume: number) => {
@@ -209,6 +193,8 @@ export function MixerProvider({ children }: { children: React.ReactNode }) {
     applyGlobalVolume(volume)
   }, [applyGlobalVolume])
 
+  // Functions to control auto-save
+  // Auto-save control functions removed
 
   // Load YouTube API on mount
   useEffect(() => {
@@ -219,6 +205,8 @@ export function MixerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     applyGlobalVolume(globalVolume)
   }, [players, globalVolume, applyGlobalVolume])
+
+  // Auto-save functionality removed
 
   const value: MixerContextType = {
     // State
@@ -235,6 +223,8 @@ export function MixerProvider({ children }: { children: React.ReactNode }) {
     toggleLoop,
     reloadPlayer,
     
+    // Auto-save removed
+    
     // Refs
     playerRefs,
     audioRefs,
@@ -242,7 +232,7 @@ export function MixerProvider({ children }: { children: React.ReactNode }) {
     // Utils
     loadYouTubeAPI,
     getActivePlayers,
-    hasActiveContent
+    hasActiveContent: hasActiveContentCheck
   }
 
   return (
@@ -258,18 +248,4 @@ export function useMixer() {
     throw new Error('useMixer must be used within a MixerProvider')
   }
   return context
-}
-
-// Global YouTube API types
-declare global {
-  interface Window {
-    YT: {
-      Player: new (elementId: string, config: Record<string, unknown>) => YouTubePlayer
-      PlayerState: {
-        PLAYING: number
-        ENDED: number
-      }
-    }
-    onYouTubeIframeAPIReady: () => void
-  }
 }

@@ -13,6 +13,7 @@ interface PresetPanelProps {
   onSetFavoritosCollapsed: (collapsed: boolean) => void
   onLoadPresetToAvailableSlot: (url: string) => void
   onHandleRenameMix: (mixId: string, newName: string) => void
+  onHandleDeleteMix: (mixId: string) => void
   onLoadRandomMix?: () => void
   activePlayers?: Array<{ url: string; isPlaying: boolean }>
 }
@@ -24,6 +25,7 @@ export default function PresetPanel({
   onSetFavoritosCollapsed,
   onLoadPresetToAvailableSlot,
   onHandleRenameMix,
+  onHandleDeleteMix,
   onLoadRandomMix,
   activePlayers = []
 }: PresetPanelProps) {
@@ -132,18 +134,20 @@ export default function PresetPanel({
             )}
           </div>
           <div className="flex items-center gap-3">
-            {/* Randomize Button */}
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                handleRandomize()
-              }}
-              className="flex items-center gap-1 px-2 py-1 glass-theme hover:bg-theme-glass-hover rounded-sm transition-colors text-xs text-theme hover:text-theme cursor-pointer"
-              title="Load random preset"
-            >
-              <Shuffle size={12} />
-              <span className="font-mono">RANDOM</span>
-            </button>
+            {/* Randomize Button - Only show when panel is open */}
+            {!favoritosCollapsed && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation()
+                  handleRandomize()
+                }}
+                className="flex items-center gap-1 px-2 py-1 glass-theme hover:bg-theme-glass-hover rounded-sm transition-colors text-xs text-theme hover:text-theme cursor-pointer opacity-30 hover:opacity-100"
+                title="Load random preset"
+              >
+                <Shuffle size={12} />
+                <span className="font-mono">RANDOM</span>
+              </button>
+            )}
             
             <div className="flex items-center gap-2">
               <span className="text-xs text-theme-secondary font-mono">
@@ -167,7 +171,7 @@ export default function PresetPanel({
                 <h5 className="text-xs text-accent mb-2 font-mono flex items-center gap-2">
                   TEXTURES:
                 </h5>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
                   {weatherPresets.map((preset) => {
                     const IconComponent = preset.icon
                     const isPlaying = isPresetPlaying(preset.url)
@@ -178,9 +182,9 @@ export default function PresetPanel({
                         icon={<IconComponent size={20} />}
                         variant="icon"
                         size="medium"
-                        className={`w-16 h-16 whitespace-nowrap ${
+                        className={`w-16 h-16 whitespace-nowrap transition-all duration-200 ${
                           isPlaying 
-                            ? 'ring-2 ring-accent/80 shadow-lg shadow-accent/30 bg-accent/10' 
+                            ? 'ring-2 ring-accent shadow-lg shadow-accent/50 bg-accent/20 scale-105' 
                             : ''
                         }`}
                         draggable={true}
@@ -209,9 +213,9 @@ export default function PresetPanel({
                         onClick={() => onLoadPresetToAvailableSlot(preset.url)}
                         variant="text"
                         size="medium"
-                        className={`whitespace-nowrap ${
+                        className={`whitespace-nowrap transition-all duration-200 ${
                           isPlaying 
-                            ? 'ring-2 ring-accent/80 shadow-lg shadow-accent/30 bg-accent/10' 
+                            ? 'ring-2 ring-accent shadow-lg shadow-accent/50 bg-accent/20 scale-105' 
                             : ''
                         }`}
                         draggable={true}
@@ -266,29 +270,45 @@ export default function PresetPanel({
                               onClick={() => onLoadPresetToAvailableSlot(presetUrl)}
                               variant="text"
                               size="medium"
-                              className={`whitespace-nowrap w-full ${
+                              className={`whitespace-nowrap w-full transition-all duration-200 ${
                                 isPlaying 
-                                  ? 'ring-2 ring-accent/80 shadow-lg shadow-accent/30 bg-accent/10' 
+                                  ? 'ring-2 ring-accent shadow-lg shadow-accent/50 bg-accent/20 scale-105' 
                                   : ''
                               }`}
                               draggable={true}
                               onDragStart={(e) => handleDragStart(e, presetUrl)}
                               onDragEnd={handleDragEnd}
                             >
-                              <div className="flex items-center gap-1">
-                                <Heart size={12} className="text-pink-400" />
-                                <span className="whitespace-nowrap">
+                              <div className="flex flex-col items-center gap-0.5">
+                                <Heart size={10} className="text-pink-400 fill-pink-400" />
+                                <span className="whitespace-nowrap text-xs">
                                   {preset.name}
                                 </span>
                               </div>
                             </PresetButton>
-                            <button
-                              onClick={() => handleStartEdit(preset)}
-                              className="absolute -top-1 -right-1 opacity-0 group-hover:opacity-100 transition-opacity text-theme-secondary hover:text-yellow-400 p-1 glass-theme rounded-full cursor-pointer"
-                              title="Rename"
-                            >
-                              <Edit2 size={8} />
-                            </button>
+                            {/* Action buttons on hover */}
+                            <div className="absolute -top-1 -right-1 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  handleStartEdit(preset)
+                                }}
+                                className="text-theme-secondary hover:text-yellow-400 p-1 glass-theme rounded-full cursor-pointer transition-colors"
+                                title="Rename"
+                              >
+                                <Edit2 size={8} />
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  onHandleDeleteMix(preset.id)
+                                }}
+                                className="text-theme-secondary hover:text-red-400 p-1 glass-theme rounded-full cursor-pointer transition-colors"
+                                title="Delete"
+                              >
+                                <X size={8} />
+                              </button>
+                            </div>
                           </>
                         )}
                       </div>

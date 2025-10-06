@@ -73,15 +73,27 @@ export default function ThemeControls({ isOpen, onClose }: ThemeControlsProps) {
     }
   }, [isOpen, onClose])
 
-  // Apply custom colors immediately when changed
-  const handleBackgroundChange = (color: string) => {
+  // Apply custom colors immediately when changed and save to user settings
+  const handleBackgroundChange = async (color: string) => {
     setCustomBackground(color)
     setCustomColors(color, customAccent)
+    // Auto-save theme changes to user settings
+    try {
+      await saveThemeToSupabase()
+    } catch (error) {
+      console.error('Error auto-saving theme:', error)
+    }
   }
 
-  const handleAccentChange = (color: string) => {
+  const handleAccentChange = async (color: string) => {
     setCustomAccent(color)
     setCustomColors(customBackground, color)
+    // Auto-save theme changes to user settings
+    try {
+      await saveThemeToSupabase()
+    } catch (error) {
+      console.error('Error auto-saving theme:', error)
+    }
   }
 
   const handleSaveTheme = async () => {
@@ -123,7 +135,16 @@ export default function ThemeControls({ isOpen, onClose }: ThemeControlsProps) {
             {themes.map((theme: Theme) => (
               <button
                 key={theme.id}
-                onClick={() => setTheme(theme.id)}
+                onClick={async () => {
+                  setTheme(theme.id)
+                  // Auto-save theme selection to user settings
+                  try {
+                    await saveThemeToSupabase()
+                    showToast(`Theme "${theme.name}" saved! 🎨`, 'success')
+                  } catch (error) {
+                    console.error('Error auto-saving theme:', error)
+                  }
+                }}
                 className={`p-2 rounded-lg border-2 transition-all duration-200 cursor-pointer ${
                   currentTheme.id === theme.id
                     ? 'border-accent bg-accent/10'
@@ -194,14 +215,21 @@ export default function ThemeControls({ isOpen, onClose }: ThemeControlsProps) {
           </div>
         </div>
 
-        {/* Save Theme Button */}
+        {/* Theme Info */}
+        <div className="mb-4 sm:mb-6 p-3 glass-theme rounded-lg">
+          <div className="text-xs text-[var(--theme-text-secondary)] text-center">
+            💾 Themes are automatically saved to your account and will load when you log in
+          </div>
+        </div>
+
+        {/* Manual Save Theme Button (backup) */}
         <div className="mb-4 sm:mb-6">
           <button
             onClick={handleSaveTheme}
             disabled={isSaving}
             className="w-full px-4 py-2 glass-theme border border-[var(--theme-glass-border)] rounded-lg text-[var(--theme-text)] hover:bg-[var(--theme-glass-hover)] hover:border-[var(--theme-accent)] transition-all duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {isSaving ? 'Saving...' : 'Save Theme to Cloud'}
+            {isSaving ? 'Saving...' : 'Force Save Theme (Backup)'}
           </button>
         </div>
 

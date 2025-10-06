@@ -1,5 +1,6 @@
 'use client'
 
+import { X } from 'lucide-react'
 import { TextButton } from '@/components/shared'
 
 interface SaveMixDialogProps {
@@ -32,7 +33,17 @@ export default function SaveMixDialog({
   return (
     <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50">
       <div className="glass-theme-static rounded-sm p-6 max-w-md w-full mx-4">
-        <h3 className="text-lg font-mono mb-4 text-center text-[var(--theme-text)]">+</h3>
+        {/* Header */}
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-mono text-[var(--theme-text)]">Save Mix</h3>
+          <button
+            onClick={onClose}
+            className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-colors p-1 cursor-pointer"
+            title="Close"
+          >
+            <X size={18} />
+          </button>
+        </div>
         
         <div className="space-y-4">
           <input

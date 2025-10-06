@@ -1,5 +1,6 @@
 'use client'
 
+import { X } from 'lucide-react'
 import { TextButton } from '@/components/shared'
 import { MediaPlayer } from '@/contexts/MixerContext'
 
@@ -26,17 +27,27 @@ export default function SlotPresetDialog({
 
   return (
     <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50">
-      <div className="bg-black border border-white/20 rounded-sm p-6 max-w-md w-full mx-4">
-        <h3 className="text-lg font-mono mb-4 text-center">Save Slot as Preset</h3>
+      <div className="glass-theme-static rounded-sm p-6 max-w-md w-full mx-4">
+        {/* Header */}
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-mono text-[var(--theme-text)]">Save Slot Preset</h3>
+          <button
+            onClick={onClose}
+            className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-colors p-1 cursor-pointer"
+            title="Close"
+          >
+            <X size={18} />
+          </button>
+        </div>
         
         <div className="space-y-4">
           {/* Mostrar preview do slot */}
-          <div className="p-3 bg-white/5 border border-white/10 rounded-sm">
-            <div className="text-xs text-white/60 mb-1">Preview:</div>
-            <div className="text-sm text-white/90">
+          <div className="p-3 glass-theme rounded-sm border border-[var(--theme-glass-border)]">
+            <div className="text-xs text-[var(--theme-text-secondary)] mb-1">Preview:</div>
+            <div className="text-sm text-[var(--theme-text)]">
               {player.videoTitle || player.fileName || 'Audio/Video'}
             </div>
-            <div className="text-xs text-white/40 mt-1">
+            <div className="text-xs text-[var(--theme-text-secondary)] mt-1">
               {player.type === 'youtube' ? '📹 YouTube' : '🎵 Audio'} • Volume: {player.volume}%
               {player.isLooping && ' • Loop'}
             </div>
@@ -47,12 +58,12 @@ export default function SlotPresetDialog({
             value={slotPresetName}
             onChange={(e) => onSetSlotPresetName(e.target.value)}
             placeholder="Preset name..."
-            className="w-full px-3 py-2 bg-black/40 border border-white/20 rounded-sm text-white placeholder-white/40 focus:border-white/60 focus:outline-none"
+            className="w-full px-3 py-2 glass-input text-[var(--theme-text)] placeholder-[var(--theme-text-secondary)] focus:border-[var(--theme-accent)] focus:outline-none"
             autoFocus
             maxLength={100}
           />
           
-          <div className="text-xs text-white/50">
+          <div className="text-xs text-[var(--theme-text-secondary)]">
             💡 This will save this slot configuration as a reusable preset
           </div>
         </div>

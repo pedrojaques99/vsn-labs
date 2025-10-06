@@ -45,7 +45,7 @@ export default function MasterButton({
       icon: 'text-[var(--theme-text)] hover:text-[var(--theme-accent)]'
     },
     danger: {
-      base: 'bg-red-500/20 border-red-500/40',
+      base: 'glass-theme border-red-500/40',
       hover: 'hover:bg-red-500/30 hover:border-red-500/60',
       icon: 'text-red-400 hover:text-red-300'
     },

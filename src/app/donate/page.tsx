@@ -147,7 +147,7 @@ export default function DonatePage() {
               <div className="text-2xl">🎨</div>
               <h4 className="text-white font-medium">Creative Direction</h4>
               <p className="text-white/60 leading-relaxed">
-                Support Pedro Xavier&apos;s creative vision and artistic development
+                Support brazilian creative vision and artistic development
               </p>
             </div>
 
@@ -160,7 +160,7 @@ export default function DonatePage() {
             </div>
             
             <div className="text-center space-y-3">
-              <div className="text-2xl">🛠️</div>
+              <div className="text-2xl">🤓</div>
               <h4 className="text-white font-medium">Tool Development</h4>
               <p className="text-white/60 leading-relaxed">
                 Fund the creation of new experimental tools and interactive experiences
@@ -168,7 +168,7 @@ export default function DonatePage() {
             </div>
             
             <div className="text-center space-y-3">
-              <div className="text-2xl">🚀</div>
+              <div className="text-2xl">🛠️</div>
               <h4 className="text-white font-medium">Infrastructure</h4>
               <p className="text-white/60 leading-relaxed">
                 Maintain servers, domains, and infrastructure for our projects
@@ -186,15 +186,6 @@ export default function DonatePage() {
             >
               ← HOME
             </Link>
-            <a 
-              href="/pedro-xavier" 
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-white/60 hover:text-cyan-400 transition-colors font-mono"
-              title="Pedro Xavier Profile (New Tab)"
-            >
-              PEDRO XAVIER
-            </a>
             <a 
               href="/youtube-mixer" 
               target="_blank"

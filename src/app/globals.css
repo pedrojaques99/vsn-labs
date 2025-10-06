@@ -1,5 +1,38 @@
 @import "tailwindcss";
 
+/* Hide YouTube UI elements */
+iframe[src*="youtube.com"] {
+  pointer-events: auto;
+}
+
+iframe[src*="youtube.com"]:hover {
+  pointer-events: auto;
+}
+
+/* Block interactions for background video */
+#background-slot-1 iframe,
+#background-slot-1 iframe[src*="youtube.com"] {
+  pointer-events: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -moz-user-select: none !important;
+  -ms-user-select: none !important;
+}
+
+#background-slot-1 iframe:hover {
+  pointer-events: none !important;
+}
+
+/* Hide YouTube player controls and info */
+.ytp-chrome-top,
+.ytp-show-cards-title,
+.ytp-title,
+.ytp-chrome-bottom,
+.ytp-progress-bar-container,
+.ytp-chrome-controls {
+  display: none;
+}
+
 /* Custom animations */
 @keyframes fadeInUp {
   from {
@@ -12,16 +45,25 @@
   }
 }
 
+@keyframes pulse-slow {
+  0%, 100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 0.6;
+  }
+}
+
 :root {
   /* Theme variables - will be dynamically updated by ThemeProvider */
   --theme-background: #000000;
-  --theme-accent: #06b6d4;
+  --theme-accent: #06b5d4d2 / 0.8;
   --theme-text: #ffffff;
   --theme-text-secondary: #a1a1aa;
   --theme-border: rgba(255, 255, 255, 0.1);
   --theme-glass-bg: rgba(0, 0, 0, 0.3);
   --theme-glass-border: rgba(255, 255, 255, 0.1);
-  --theme-glass-hover: rgba(255, 255, 255, 0.733);
+  --theme-glass-hover: rgba(12, 12, 12, 0.04);
   
   /* Legacy variables for backward compatibility */
   --background: var(--theme-background);
@@ -37,17 +79,18 @@
   --blur-bg: 12px;
 }
 
-@theme inline {
+/* Theme color mappings for Tailwind CSS */
+:root {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-red-hat-mono);
+  --font-mono: var(--font-red-hat-mono);
 }
 
 body {
   background: var(--theme-background);
   color: var(--theme-text);
-  font-family: 'Courier New', monospace;
+  font-family: var(--font-red-hat-mono), 'Courier New', monospace;
   margin: 0;
   padding: 0;
   transition: background-color 0.3s ease, color 0.3s ease;
@@ -74,7 +117,7 @@ body:not(.home-page) {
 
 .glass-panel:hover {
   background: var(--theme-glass-hover);
-  border-color: var(--theme-accent);
+  border-color: var(--theme-accent) / 40;
   transform: translateY(-1px);
 }
 
@@ -120,6 +163,7 @@ body:not(.home-page) {
 .line-clamp-2 {
   display: -webkit-box;
   -webkit-line-clamp: 2;
+  line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -127,6 +171,7 @@ body:not(.home-page) {
 .line-clamp-3 {
   display: -webkit-box;
   -webkit-line-clamp: 3;
+  line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -138,6 +183,7 @@ body:not(.home-page) {
 .glass-toggle {
   background: var(--theme-glass-bg);
   backdrop-filter: blur(8px);
+
   border: 1px solid var(--theme-glass-border);
   border-radius: 50%;
   color: var(--theme-text);
@@ -344,13 +390,15 @@ body.light * {
 
 /* Hover effects with theme accent */
 .hover-accent:hover {
-  border-color: var(--theme-accent) !important;
-  color: var(--theme-accent) !important;
+  border-color: var(--theme-accent);
+  color: var(--theme-accent);
+  opacity: 0.8;
 }
 
 .hover-accent-bg:hover {
-  background-color: var(--theme-accent) !important;
-  color: var(--theme-background) !important;
+  background-color: var(--theme-accent) / 0.1;
+  color: var(--theme-background);
+  opacity: 0.9;
 }
 
 /* Button variants with theme colors */
@@ -480,15 +528,21 @@ body.light * {
 .glass-theme:hover {
   background: var(--theme-glass-hover);
   border-color: var(--theme-accent);
-  transition: all 0.3s ease;
+  transition: all 0.2s ease;
+}
+
+/* Master Controls Bar - more subtle hover */
+.master-controls-bar.glass-theme:hover {
+  background: var(--theme-glass-hover);
+  backdrop-filter: blur(var(--blur-bg));
+  border-color: var(--theme-glass-border);
 }
 
 /* Glass theme without hover effect - for modals */
 .glass-theme-static {
   background: var(--theme-glass-bg);
-  border: 1px solid var(--theme-glass-border);
   backdrop-filter: blur(var(--blur-bg));
-  -webkit-backdrop-filter: blur(var(--blur-bg));
+  border: 1px solid var(--theme-glass-border);
 }
 
 /* Master Controls Bar - ensure it fills the bottom */
@@ -528,4 +582,59 @@ body.light * {
 .color-picker::-webkit-color-swatch {
   border: none;
   border-radius: 4px;
+}
+
+/* Timecode Slider Styles - Theme-aware */
+.slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.slider::-webkit-slider-track {
+  background: transparent;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  width: 12px;
+  border-radius: 50%;
+  background: var(--theme-accent);
+  cursor: pointer;
+  border: 2px solid var(--theme-background);
+  box-shadow: 0 0 0 1px var(--theme-glass-border);
+  transition: all 0.2s ease;
+}
+
+.slider::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+  box-shadow: 0 0 0 2px var(--theme-accent), 0 0 8px var(--theme-accent);
+}
+
+.slider::-moz-range-track {
+  background: transparent;
+  height: 4px;
+  border-radius: 2px;
+  border: none;
+}
+
+.slider::-moz-range-thumb {
+  height: 12px;
+  width: 12px;
+  border-radius: 50%;
+  background: var(--theme-accent);
+  cursor: pointer;
+  border: 2px solid var(--theme-background);
+  box-shadow: 0 0 0 1px var(--theme-glass-border);
+  transition: all 0.2s ease;
+}
+
+.slider::-moz-range-thumb:hover {
+  transform: scale(1.2);
+  box-shadow: 0 0 0 2px var(--theme-accent), 0 0 8px var(--theme-accent);
 }

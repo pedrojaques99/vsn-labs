@@ -46,7 +46,7 @@ const defaultThemes: Theme[] = [
       border: 'rgba(255, 255, 255, 0.1)',
       glassBg: 'rgba(0, 0, 0, 0.3)',
       glassBorder: 'rgba(255, 255, 255, 0.1)',
-      glassHover: 'rgba(255, 255, 255, 0.05)'
+      glassHover: 'rgba(255, 255, 255, 0.04)'
     }
   },
   {
@@ -61,7 +61,7 @@ const defaultThemes: Theme[] = [
       border: 'rgba(255, 255, 255, 0.1)',
       glassBg: 'rgba(0, 0, 0, 0.3)',
       glassBorder: 'rgba(255, 255, 255, 0.1)',
-      glassHover: 'rgba(255, 255, 255, 0.05)'
+      glassHover: 'rgba(255, 255, 255, 0.04)'
     }
   },
   {
@@ -76,7 +76,7 @@ const defaultThemes: Theme[] = [
       border: 'rgba(255, 255, 255, 0.1)',
       glassBg: 'rgba(0, 0, 0, 0.3)',
       glassBorder: 'rgba(255, 255, 255, 0.1)',
-      glassHover: 'rgba(255, 255, 255, 0.05)'
+      glassHover: 'rgba(255, 255, 255, 0.04)'
     }
   },
   {
@@ -91,7 +91,7 @@ const defaultThemes: Theme[] = [
       border: 'rgba(0, 0, 0, 0.1)',
       glassBg: 'rgba(255, 255, 255, 0.3)',
       glassBorder: 'rgba(0, 0, 0, 0.1)',
-      glassHover: 'rgba(0, 0, 0, 0.05)'
+      glassHover: 'rgba(0, 0, 0, 0.04)'
     }
   },
   {
@@ -106,7 +106,7 @@ const defaultThemes: Theme[] = [
       border: 'rgba(0, 0, 0, 0.1)',
       glassBg: 'rgba(255, 255, 255, 0.3)',
       glassBorder: 'rgba(0, 0, 0, 0.1)',
-      glassHover: 'rgba(0, 0, 0, 0.05)'
+      glassHover: 'rgba(0, 0, 0, 0.04)'
     }
   }
 ]
@@ -176,9 +176,14 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const loadUserTheme = async () => {
       if (!supabase) return
-      const { data: { user } } = await supabase.auth.getUser()
-      if (user) {
-        await loadThemeFromSupabase()
+      try {
+        const { data: { user } } = await supabase.auth.getUser()
+        if (user) {
+          await loadThemeFromSupabase()
+        }
+      } catch (error) {
+        // Silently handle auth errors (user not logged in)
+        console.log('No authenticated user, using default theme')
       }
     }
 
@@ -349,16 +354,39 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       console.log('Loading theme for user:', user.id)
-      const { data, error } = await supabase.rpc('get_user_theme')
-      if (error) {
-        console.error('Error loading theme from Supabase:', {
-          error,
-          message: error.message,
-          details: error.details,
-          hint: error.hint,
-          code: error.code
-        })
-        return
+      
+      // Try RPC function first, fallback to direct query
+      let data = null
+        const error = null
+      
+      try {
+        const rpcResult = await supabase.rpc('get_user_theme')
+        if (rpcResult.error) {
+          console.warn('RPC function failed, trying direct query:', rpcResult.error.message)
+          throw rpcResult.error
+        }
+        data = rpcResult.data
+      } catch (rpcError) {
+        console.log('Falling back to direct query...')
+        // Fallback to direct query
+        const queryResult = await supabase
+          .from('profiles')
+          .select('theme_id, custom_background_color, custom_accent_color, is_light_mode')
+          .eq('id', user.id)
+          .single()
+        
+        if (queryResult.error) {
+          console.error('Error loading theme from Supabase:', {
+            error: queryResult.error,
+            message: queryResult.error.message,
+            details: queryResult.error.details,
+            hint: queryResult.error.hint,
+            code: queryResult.error.code
+          })
+          return
+        }
+        
+        data = queryResult.data ? [queryResult.data] : []
       }
 
       console.log('Theme data loaded:', data)
@@ -370,18 +398,42 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (themeData.theme_id === 'custom' && themeData.custom_background_color && themeData.custom_accent_color) {
           // Carregar tema customizado
           console.log('Loading custom theme')
-          setCustomColors(themeData.custom_background_color, themeData.custom_accent_color)
+          const textColor = getTextColor(themeData.custom_background_color)
+          const isDarkBackground = textColor === '#ffffff'
+          
+          const customTheme: Theme = {
+            id: 'custom',
+            name: 'Custom',
+            isLight: !isDarkBackground,
+            colors: {
+              background: themeData.custom_background_color,
+              accent: themeData.custom_accent_color,
+              text: textColor,
+              textSecondary: isDarkBackground ? '#a1a1aa' : '#525252',
+              border: isDarkBackground ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
+              glassBg: isDarkBackground ? 'rgba(0, 0, 0, 0.3)' : 'rgba(255, 255, 255, 0.3)',
+              glassBorder: isDarkBackground ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.1)',
+              glassHover: isDarkBackground ? 'rgba(255, 255, 255, 0.05)' : 'rgba(0, 0, 0, 0.05)'
+            }
+          }
+          
+          setCurrentTheme(customTheme)
+          setIsLightMode(themeData.is_light_mode)
+          
+          // Apply to localStorage
+          localStorage.setItem('youtube-mixer-theme', 'custom')
+          localStorage.setItem('youtube-mixer-light-mode', themeData.is_light_mode.toString())
+          localStorage.setItem('youtube-mixer-custom-theme', JSON.stringify(customTheme))
         } else {
           // Carregar tema padrão
           const theme = themes.find(t => t.id === themeData.theme_id) || defaultThemes[0]
           console.log('Loading preset theme:', theme.id)
-          setTheme(theme.id)
-        }
-        
-        // Aplicar modo light/dark
-        if (themeData.is_light_mode !== isLightMode) {
-          console.log('Setting light mode:', themeData.is_light_mode)
+          setCurrentTheme(theme)
           setIsLightMode(themeData.is_light_mode)
+          
+          // Apply to localStorage
+          localStorage.setItem('youtube-mixer-theme', theme.id)
+          localStorage.setItem('youtube-mixer-light-mode', themeData.is_light_mode.toString())
         }
       } else {
         console.log('No theme data found, using default theme')
@@ -389,7 +441,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (error) {
       console.error('Error loading theme from Supabase:', error)
     }
-  }, [themes, isLightMode, setTheme, setCustomColors])
+  }, [themes])
 
   const value: ThemeContextType = {
     currentTheme,

@@ -1,4 +1,5 @@
 import { createClient, type User } from '@supabase/supabase-js'
+import { generateSlug, generateUniqueSlug } from './utils'
 import { useState, useEffect } from 'react'
 
 // Configuração do Supabase com logs detalhados
@@ -41,6 +42,7 @@ export interface Mix {
   id: string
   user_id: string
   name: string
+  slug?: string // URL-friendly identifier
   description?: string
   config: {
     players: Array<{
@@ -89,11 +91,24 @@ export const mixService = {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) throw new Error('User not authenticated')
 
+    // Generate unique slug
+    const baseSlug = generateSlug(name.trim())
+    
+    // Get existing slugs to ensure uniqueness
+    const { data: existingMixes } = await supabase
+      .from('mixes')
+      .select('slug')
+      .not('slug', 'is', null)
+    
+    const existingSlugs = existingMixes?.map(mix => mix.slug) || []
+    const uniqueSlug = generateUniqueSlug(baseSlug, existingSlugs)
+
     const { data, error } = await supabase
       .from('mixes')
       .insert({
         user_id: user.id,
         name: name.trim(),
+        slug: uniqueSlug,
         description: description?.trim(),
         config,
         is_public: isPublic,
@@ -174,10 +189,20 @@ export const mixService = {
 
   // Buscar mixes públicos com informações do usuário
   async getPublicMixes(limit = 20, sortBy: 'recent' | 'likes' | 'plays' = 'recent') {
-    if (!supabase) return []
+    if (!supabase) return { mixes: [], totalCount: 0 }
     
     // Get current user to check likes
     const { data: { user } } = await supabase.auth.getUser()
+    
+    // Get total count first
+    const { count: totalCount, error: countError } = await supabase
+      .from('mixes')
+      .select('*', { count: 'exact', head: true })
+      .eq('is_public', true)
+
+    if (countError) {
+      console.error('Error counting public mixes:', countError)
+    }
     
     // Primeiro buscar os mixes públicos
     let mixQuery = supabase
@@ -208,11 +233,11 @@ export const mixService = {
         hint: mixesError.hint,
         code: mixesError.code
       })
-      return []
+      return { mixes: [], totalCount: 0 }
     }
 
     if (!mixesData || mixesData.length === 0) {
-      return []
+      return { mixes: [], totalCount: totalCount || 0 }
     }
 
     // Buscar os perfis dos usuários dos mixes
@@ -248,7 +273,7 @@ export const mixService = {
       is_owned: user ? mix.user_id === user.id : false
     }))
 
-    return mixesWithProfiles
+    return { mixes: mixesWithProfiles, totalCount: totalCount || 0 }
   },
 
   // Buscar mix por ID (para compartilhamento)
@@ -262,6 +287,34 @@ export const mixService = {
 
     if (error) throw error
     return data
+  },
+
+  // Buscar mix por slug (para URLs amigáveis)
+  async getMixBySlug(slug: string) {
+    if (!supabase) throw new Error('Supabase não configurado')
+    const { data, error } = await supabase
+      .from('mixes')
+      .select('*')
+      .eq('slug', slug)
+      .single()
+
+    if (error) throw error
+    return data
+  },
+
+  // Buscar mix por ID ou slug (função universal)
+  async getMixByIdentifier(identifier: string) {
+    if (!supabase) throw new Error('Supabase não configurado')
+    
+    // Check if it's a UUID (ID format)
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+    const isUuid = uuidRegex.test(identifier)
+    
+    if (isUuid) {
+      return this.getMixById(identifier)
+    } else {
+      return this.getMixBySlug(identifier)
+    }
   },
 
   // Verificar se usuário já deu like

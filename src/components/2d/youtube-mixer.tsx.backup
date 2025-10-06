@@ -1,0 +1,2745 @@
+'use client'
+
+import React, { useState, useCallback, useEffect, useRef } from 'react'
+import { User, LogOut, Home, Coffee, UserCheck, Eye, X, ChevronUp, VideoOff } from 'lucide-react'
+import { mixService, authService, useAuth, type Mix } from '@/lib/supabase'
+import { generateShareUrl } from '@/lib/utils'
+import { useURLSync, useValidation, usePlayerManagement, useMixOperations, useBackgroundSync, useToast } from '@/hooks'
+import { useMixer, type MediaPlayer, type YouTubePlayer } from '@/contexts/MixerContext'
+import { useTheme } from '@/contexts/ThemeContext'
+import { TextButton } from '@/components/shared'
+import ThemeToggle from './ThemeToggle'
+import Link from 'next/link'
+
+// Import new components
+import MasterControlsBar from './MasterControlsBar'
+import MixerSlot from './MixerSlot'
+import MixesPanel from './MixesPanel'
+import PresetPanel from './PresetPanel'
+import PublicMixesPanel from './PublicMixesPanel'
+import SaveMixDialog from './SaveMixDialog'
+import AuthDialog from './AuthDialog'
+import SlotPresetDialog from './SlotPresetDialog'
+import ToastNotification from './ToastNotification'
+import ChangelogDialog from './ChangelogDialog'
+import SlotSkeleton from './SlotSkeleton'
+import AutoplayConsentBanner from './AutoplayConsentBanner'
+import ConfirmDialog from './ConfirmDialog'
+import MixStructuredData from '../StructuredData'
+
+// YouTube API types
+interface YouTubePlayerEvent {
+  target: {
+    setVolume: (volume: number) => void
+    playVideo: () => void
+    pauseVideo: () => void
+    seekTo: (seconds: number) => void
+    getPlayerState: () => number
+    destroy: () => void
+  }
+}
+
+interface YouTubeStateChangeEvent {
+  data: number
+  target: {
+    seekTo: (seconds: number) => void
+    playVideo: () => void
+  }
+}
+
+export default function YouTubeMixer() {
+  // Use global mixer context
+  const {
+    players,
+    setPlayers,
+    isYouTubeAPILoaded,
+    globalVolume,
+    setGlobalVolume,
+    isGlobalPlaying,
+    setIsGlobalPlaying,
+    toggleGlobalPlay,
+    toggleLoop,
+    reloadPlayer,
+    playerRefs,
+    audioRefs,
+  } = useMixer()
+
+  // Use theme context
+  const { } = useTheme()
+
+  // Use validation hook
+  const { isValidYouTubeUrl, getYouTubeVideoId, isYouTubePlaylist, getYouTubePlaylistId, isApiReady } = useValidation()
+
+  // Use toast hook
+  const { toasts, showToast, removeToast } = useToast()
+
+  // Grid layout utility
+  const getGridClasses = useCallback((layout: 1 | 2 | 4): string => {
+    switch (layout) {
+      case 1:
+        return 'grid grid-cols-1 gap-4 grid-rows-1'
+      case 2:
+        return 'grid grid-cols-1 md:grid-cols-2 gap-4 grid-rows-1'
+      case 4:
+        return 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 grid-rows-1'
+      default:
+        return 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 grid-rows-1'
+    }
+  }, [])
+
+  // Use player management hook
+  const {
+    updateSlot,
+    clearSlot,
+    clearAllSlots,
+    seekTo,
+    createYouTubePlayer,
+    createPlaylistPlayer,
+    getDefaultSlots,
+    clearPlayerRefs,
+    waitForDOMElements,
+    syncBackgroundPlayer
+  } = usePlayerManagement({
+    players,
+    setPlayers,
+    playerRefs,
+    audioRefs,
+    isYouTubeAPILoaded,
+    isGlobalPlaying,
+    setIsGlobalPlaying,
+    globalVolume,
+    setGlobalVolume,
+    isValidYouTubeUrl,
+    getYouTubeVideoId,
+    isYouTubePlaylist,
+    getYouTubePlaylistId,
+    isApiReady,
+    showToast
+  })
+
+  // Use mix operations hook
+  const {
+    userMixes,
+    publicMixes,
+    publicMixesTotalCount,
+    loadingMixes,
+    mixSortBy,
+    currentMixId,
+    currentMixName,
+    currentMixCreator,
+    isCurrentMixLiked,
+    setMixSortBy,
+    setCurrentMixId,
+    setCurrentMixName,
+    setCurrentMixCreator,
+    setIsCurrentMixLiked,
+    loadUserMixes,
+    loadPublicMixes,
+    loadExploreMix,
+    loadUserMix,
+    saveMix,
+    deleteMix,
+    toggleMixLike,
+    clearCurrentMix,
+    loadRandomMix
+  } = useMixOperations({
+    players,
+    setPlayers,
+    setIsGlobalPlaying,
+    setGlobalVolume,
+    showToast,
+    clearPlayerRefs,
+    getDefaultSlots
+  })
+
+  // Use background sync hook
+  const { syncBackgroundState, syncBackgroundVolume, syncBackgroundTime } = useBackgroundSync({
+    playerRefs,
+    isGlobalPlaying
+  })
+
+  // clearPlayerRefs now provided by usePlayerManagement hook
+
+  // Local state
+  const [recentUrls, setRecentUrls] = useState<{url: string, title: string}[]>([])
+  const [showSuggestions, setShowSuggestions] = useState<{ [key: string]: boolean }>({})
+  const [hideAllVideos, setHideAllVideos] = useState(false)
+  const [favoritosCollapsed, setFavoritosCollapsed] = useState(false)
+  const [mixesCollapsed, setMixesCollapsed] = useState(false)
+  const [exploreCollapsed, setExploreCollapsed] = useState(true)
+  const [allPanelsCollapsed, setAllPanelsCollapsed] = useState(false)
+  const [gridLayout, setGridLayout] = useState<1 | 2 | 4>(4)
+  const [isMobile, setIsMobile] = useState(false)
+  const [showMobileWarning, setShowMobileWarning] = useState(false)
+  
+  // Dialog states
+  const [showSaveDialog, setShowSaveDialog] = useState(false)
+  const [showAuthDialog, setShowAuthDialog] = useState(false)
+  const [showSlotPresetDialog, setShowSlotPresetDialog] = useState<{ slotId: string; player: MediaPlayer } | null>(null)
+  const [showChangelogDialog, setShowChangelogDialog] = useState(false)
+  const [showConfirmDialog, setShowConfirmDialog] = useState<{ 
+    title: string; 
+    message: string; 
+    onConfirm: () => void; 
+    variant?: 'danger' | 'warning' | 'info' 
+  } | null>(null)
+  
+  // Form states
+  const [newMixName, setNewMixName] = useState('')
+  const [newMixDescription, setNewMixDescription] = useState('')
+  const [isPublicMix, setIsPublicMix] = useState(true)
+  const [slotPresetName, setSlotPresetName] = useState('')
+
+  // Update current time for all playing videos with background sync
+  useEffect(() => {
+    const interval = setInterval(() => {
+      players.forEach(player => {
+        if (player.isPlaying && playerRefs.current[player.id]) {
+          if (player.type === 'youtube') {
+            const youtubePlayer = playerRefs.current[player.id] as unknown as { getCurrentTime: () => number; getDuration: () => number }
+            const currentTime = youtubePlayer.getCurrentTime()
+            
+            // Update current time
+          setPlayers(prev => 
+            prev.map(p => 
+              p.id === player.id ? { ...p, currentTime } : p
+            )
+          )
+          
+            // Fallback: Get duration if not set yet
+            if (!player.duration) {
+              const duration = youtubePlayer.getDuration()
+              if (duration && duration > 0) {
+                setPlayers(prev => 
+                  prev.map(p => 
+                    p.id === player.id ? { ...p, duration } : p
+                  )
+                )
+              }
+            }
+            
+            // Sync background player time for slot 1
+            if (player.id === 'slot-1' && currentTime > 0) {
+              syncBackgroundPlayer('seekTo', [currentTime, true])
+            }
+          }
+          // Audio files are handled by timeupdate event listener, no need to update here
+        }
+      })
+    }, 2000) // Update every 2 seconds to reduce sync overhead
+
+    return () => clearInterval(interval)
+  }, [players, setPlayers])
+  
+  // Local state
+  const [isInitializing, setIsInitializing] = useState(true)
+  const [showKeyboardHelp, setShowKeyboardHelp] = useState(false)
+  const [showAutoplayConsent, setShowAutoplayConsent] = useState(false)
+  
+  // Background and panel states
+  const [hideAllPanels, setHideAllPanels] = useState(false)
+  const [backgroundVideoEnabled, setBackgroundVideoEnabled] = useState(true)
+  const [isControlsVisible, setIsControlsVisible] = useState(true)
+  
+  // Auth hook
+  const { user, loading: authLoading, signOut } = useAuth()
+
+  // Utility function for auth checks
+  const requireAuth = useCallback(() => {
+    if (!user) {
+      setShowAuthDialog(true)
+      return false
+    }
+    return true
+  }, [user])
+
+  // syncBackgroundPlayer now provided by usePlayerManagement hook
+
+  // Toast functions now provided by useToast hook
+
+  // Load user mixes now provided by useMixOperations hook
+
+  // Load public mixes
+  const loadPublicMixes = useCallback(async (sortBy: 'recent' | 'likes' | 'plays' = 'recent') => {
+    try {
+      setLoadingMixes(true)
+      setMixSortBy(sortBy) // Update the sort state
+      const result = await mixService.getPublicMixes(50, sortBy)
+      setPublicMixes(result.mixes)
+      setPublicMixesTotalCount(result.totalCount)
+    } catch (error) {
+      console.error('Error loading public mixes:', error)
+      showToast('Error loading public mixes', 'error')
+    } finally {
+      setLoadingMixes(false)
+    }
+  }, [showToast])
+
+  // Get current mix config
+  const getCurrentMixConfig = useCallback(() => {
+    const activePlayers = players.filter(p => p.url || p.fileName)
+    return {
+      players: activePlayers.map(p => ({
+        id: p.id,
+        url: p.url,
+        volume: p.volume,
+        isLooping: p.isLooping,
+        type: p.type,
+        fileName: p.fileName,
+        videoId: p.videoId,
+        // Playlist properties
+        isPlaylist: p.isPlaylist,
+        playlistId: p.playlistId,
+        playlistTitle: p.playlistTitle,
+        playlistVideos: p.playlistVideos,
+        currentPlaylistIndex: p.currentPlaylistIndex
+      })),
+      globalVolume
+    }
+  }, [players, globalVolume])
+
+  // Save mix
+  const handleSaveMix = useCallback(async () => {
+    if (!requireAuth()) return
+
+    if (!newMixName.trim()) {
+      showToast('Please enter a name for the mix', 'error')
+      return
+    }
+
+    const config = getCurrentMixConfig()
+    if (config.players.length === 0) {
+      showToast('Add at least one video or audio before saving', 'error')
+      return
+    }
+
+    // Check if there are any MP3 files loaded
+    const hasMp3Files = config.players.some(player => player.type === 'audio' && player.fileName)
+    if (hasMp3Files) {
+      showToast('Cannot save mix with MP3 files. Only YouTube URLs will be saved. Please remove MP3 files before saving.', 'error')
+      return
+    }
+
+    try {
+      setLoadingMixes(true)
+      await mixService.saveMix(
+        newMixName.trim(), 
+        config, 
+        isPublicMix,
+        newMixDescription.trim() || undefined
+      )
+      
+      setNewMixName('')
+      setNewMixDescription('')
+      setShowSaveDialog(false)
+      await loadUserMixes()
+      showToast('Mix saved successfully! 🎵', 'success')
+    } catch (error) {
+      console.error('Error saving mix:', error)
+      showToast('Error saving mix. Please try again.', 'error')
+    } finally {
+      setLoadingMixes(false)
+    }
+  }, [requireAuth, newMixName, newMixDescription, isPublicMix, getCurrentMixConfig, loadUserMixes, showToast])
+
+  // Save slot preset
+  const handleSaveSlotPreset = useCallback(async () => {
+    if (!requireAuth()) return
+
+    if (!slotPresetName.trim()) {
+      showToast('Please enter a name for the preset', 'error')
+      return
+    }
+
+    if (!showSlotPresetDialog) return
+
+    const { player } = showSlotPresetDialog
+
+    if (!player.url && !player.fileName) {
+      showToast('This slot is empty', 'error')
+      return
+    }
+
+    // Check if this slot has an MP3 file
+    if (player.type === 'audio' && player.fileName) {
+      showToast('Cannot save MP3 files as presets. Only YouTube URLs can be saved.', 'error')
+      return
+    }
+
+    try {
+      setLoadingMixes(true)
+      
+      const slotConfig = {
+        players: [{
+          id: player.id,
+          url: player.url,
+          volume: player.volume,
+          isLooping: player.isLooping,
+          type: player.type,
+          fileName: player.fileName,
+          videoId: player.videoId
+        }],
+        globalVolume: 100,
+        isSlotPreset: true
+      }
+
+      await mixService.saveMix(
+        slotPresetName.trim(),
+        slotConfig,
+        false,
+        `Preset saved from ${player.videoTitle || player.fileName || player.url}`
+      )
+
+      setSlotPresetName('')
+      setShowSlotPresetDialog(null)
+      await loadUserMixes()
+      showToast(`Slot preset "${slotPresetName.trim()}" saved! 🎵`, 'success')
+    } catch (error) {
+      console.error('Error saving slot preset:', error)
+      showToast('Error saving slot preset. Try again.', 'error')
+    } finally {
+      setLoadingMixes(false)
+    }
+  }, [requireAuth, slotPresetName, showSlotPresetDialog, loadUserMixes, showToast])
+
+  // Create YouTube player with synchronized background
+  const createYouTubePlayer = useCallback((player: MediaPlayer, retryCount = 0) => {
+    // Skip if player doesn't have a URL or videoId
+    if (!player.url && !player.videoId) {
+      console.log(`Skipping player ${player.id} - no URL or videoId`)
+      return
+    }
+    
+    if (!isYouTubeAPILoaded || !window.YT || !window.YT.Player) {
+      if (retryCount < 10) { // Max 10 retries (5 seconds)
+        console.log(`YouTube API not ready, retrying in 500ms... (attempt ${retryCount + 1}/10)`, {
+          isYouTubeAPILoaded,
+          hasYT: !!window.YT,
+          hasPlayer: !!(window.YT && window.YT.Player)
+        })
+        // Retry after API is ready
+        setTimeout(() => createYouTubePlayer(player, retryCount + 1), 500)
+        return
+      } else {
+        console.error('YouTube API failed to load after 10 attempts')
+        showToast('Failed to load YouTube API. Please refresh the page.', 'error')
+        return
+      }
+    }
+
+    // Check if DOM element exists
+    const element = document.getElementById(player.id)
+    if (!element) {
+      if (retryCount < 3) { // Reduced to 3 attempts
+        setTimeout(() => createYouTubePlayer(player, retryCount + 1), 1000) // Increased delay to 1 second
+        return
+      } else {
+        // Silently skip if DOM element not found after 3 attempts
+        console.log(`Skipping player creation for ${player.id} - DOM element not found`)
+        return
+      }
+    }
+
+    try {
+      // Create main player with improved configuration
+      const mainPlayer = new window.YT.Player(player.id, {
+      height: '128',
+      width: '100%',
+      videoId: player.videoId,
+      playerVars: {
+        autoplay: 1, // Always enabled
+        controls: 0,
+        disablekb: 1,
+        fs: 0,
+        modestbranding: 1,
+        rel: 0,
+        iv_load_policy: 3,
+        cc_load_policy: 0,
+        playsinline: 1,
+        origin: window.location.origin, // Add origin to reduce postMessage warnings
+        enablejsapi: 1,
+        widget_referrer: window.location.origin
+      },
+      events: {
+        onStateChange: (event: YouTubeStateChangeEvent) => {
+          const isPlaying = event.data === window.YT.PlayerState.PLAYING
+          const isEnded = event.data === window.YT.PlayerState.ENDED
+          
+          setPlayers(prev => 
+            prev.map(p => 
+              p.id === player.id ? { ...p, isPlaying } : p
+            )
+          )
+
+          // Sync background player for slot 1
+          if (player.id === 'slot-1') {
+            syncBackgroundPlayer(isPlaying ? 'playVideo' : 'pauseVideo')
+          }
+
+          if (isEnded) {
+            setPlayers(prev => {
+              const currentPlayer = prev.find(p => p.id === player.id)
+              if (currentPlayer?.isLooping) {
+                setTimeout(() => {
+                  event.target.seekTo(0)
+                  event.target.playVideo()
+                  
+                  // Sync background seek for slot 1
+                  if (player.id === 'slot-1') {
+                    syncBackgroundPlayer('seekTo', [0, true])
+                  }
+                }, 100)
+                // Keep isPlaying true for looped videos
+                return prev.map(p => 
+                  p.id === player.id ? { ...p, isPlaying: true } : p
+                )
+              }
+              return prev.map(p => 
+                p.id === player.id ? { ...p, isPlaying: false } : p
+              )
+            })
+          }
+        },
+        onReady: (event: YouTubePlayerEvent) => {
+          playerRefs.current[player.id] = event.target as { setVolume: (volume: number) => void; playVideo: () => void; pauseVideo: () => void; seekTo: (seconds: number) => void; getPlayerState: () => number; getCurrentTime: () => number; getDuration: () => number; destroy: () => void }
+          event.target.setVolume(player.volume)
+          
+          // Get video duration when ready - try multiple times as it might not be available immediately
+          const getDurationWithRetry = (retryCount = 0) => {
+          const duration = (event.target as unknown as { getDuration: () => number }).getDuration()
+          if (duration && duration > 0) {
+            setPlayers(prev => 
+              prev.map(p => 
+                p.id === player.id ? { ...p, duration } : p
+              )
+            )
+            } else if (retryCount < 5) {
+              // Retry getting duration after a short delay
+              setTimeout(() => getDurationWithRetry(retryCount + 1), 500)
+          }
+          }
+          getDurationWithRetry()
+          
+          event.target.playVideo() // Always autoplay
+        }
+      }
+    })
+
+    // Create synchronized background player for slot 1
+    if (player.id === 'slot-1' && backgroundVideoEnabled) {
+      const backgroundElement = document.getElementById('background-slot-1')
+      if (backgroundElement) {
+        // Clear existing background player if any
+        backgroundElement.innerHTML = ''
+        
+        try {
+          // Create background player with same configuration as main player
+          const backgroundPlayer = new window.YT.Player('background-slot-1', {
+            height: '100%',
+            width: '100%',
+            videoId: player.videoId,
+            playerVars: {
+               autoplay: 1,  // Auto-play background video
+              controls: 0,
+              disablekb: 1,
+              fs: 0,
+              modestbranding: 1,
+              rel: 0,
+              iv_load_policy: 3,
+              cc_load_policy: 0,
+              playsinline: 1,
+              mute: 1,  // Mute background video
+              quality: 'small',  // Minimum quality
+              vq: 'small',  // Video quality small
+              origin: window.location.origin, // Add origin to reduce postMessage warnings
+              enablejsapi: 1,
+              widget_referrer: window.location.origin
+            },
+            events: {
+              onReady: (event: YouTubePlayerEvent) => {
+                 // Auto-play background video
+                 console.log('Background player ready, auto-playing')
+              },
+              onError: (event: unknown) => {
+                console.warn('Background player error:', (event as { data?: unknown })?.data)
+                // Clear the background on error to prevent stuck state
+                backgroundElement.innerHTML = ''
+              }
+            }
+          })
+          
+          // Store background player reference for sync operations
+          playerRefs.current['background-slot-1' as keyof typeof playerRefs.current] = backgroundPlayer as YouTubePlayer
+        } catch (error) {
+          console.warn('Could not create background player:', error)
+        }
+      }
+    }
+    } catch (error) {
+      console.error('Error creating YouTube player:', error)
+    }
+  }, [isYouTubeAPILoaded, players, setPlayers, backgroundVideoEnabled])
+
+  // Create playlist player using YouTube API
+  const createPlaylistPlayer = useCallback((player: MediaPlayer) => {
+    if (!player.playlistId || !isYouTubeAPILoaded) return
+
+    const container = document.getElementById(player.id)
+    if (!container) return
+
+    // Clear existing player
+    container.innerHTML = ''
+
+    try {
+      const youtubePlayer = new window.YT.Player(player.id, {
+        height: '128',
+        width: '100%',
+        playerVars: {
+          list: player.playlistId,
+          listType: 'playlist',
+          autoplay: 1,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          modestbranding: 1,
+          rel: 0,
+          iv_load_policy: 3,
+          cc_load_policy: 0,
+          playsinline: 1,
+          origin: window.location.origin, // Add origin to reduce postMessage warnings
+          enablejsapi: 1,
+          widget_referrer: window.location.origin
+        },
+        events: {
+          onStateChange: (event: YouTubeStateChangeEvent) => {
+            const isPlaying = event.data === window.YT.PlayerState.PLAYING
+            const isEnded = event.data === window.YT.PlayerState.ENDED
+            
+            setPlayers(prev => 
+              prev.map(p => 
+                p.id === player.id ? { ...p, isPlaying } : p
+              )
+            )
+
+            if (isEnded) {
+              setPlayers(prev => {
+                const currentPlayer = prev.find(p => p.id === player.id)
+                if (currentPlayer?.isLooping) {
+                  setTimeout(() => {
+                    event.target.seekTo(0)
+                    event.target.playVideo()
+                  }, 100)
+                  return prev.map(p => 
+                    p.id === player.id ? { ...p, isPlaying: true } : p
+                  )
+                }
+                return prev.map(p => 
+                  p.id === player.id ? { ...p, isPlaying: false } : p
+                )
+              })
+            }
+          },
+          onReady: (event: YouTubePlayerEvent) => {
+            playerRefs.current[player.id] = event.target as { 
+              setVolume: (volume: number) => void
+              playVideo: () => void
+              pauseVideo: () => void
+              seekTo: (seconds: number) => void
+              getPlayerState: () => number
+              getCurrentTime: () => number
+              getDuration: () => number
+              destroy: () => void
+              playVideoAt: (index: number) => void
+              getPlaylistIndex: () => number
+              getPlaylist: () => string[]
+            }
+            event.target.setVolume(player.volume)
+            
+            // Get video duration when ready - try multiple times as it might not be available immediately
+            const getDurationWithRetry = (retryCount = 0) => {
+            const duration = (event.target as unknown as { getDuration: () => number }).getDuration()
+            if (duration && duration > 0) {
+              setPlayers(prev => 
+                prev.map(p => 
+                  p.id === player.id ? { ...p, duration } : p
+                )
+              )
+              } else if (retryCount < 5) {
+                // Retry getting duration after a short delay
+                setTimeout(() => getDurationWithRetry(retryCount + 1), 500)
+            }
+            }
+            getDurationWithRetry()
+          }
+        }
+      })
+    } catch (error) {
+      console.error('Error creating playlist player:', error)
+    }
+  }, [isYouTubeAPILoaded, players, setPlayers])
+
+  // Load mix (for saved mixes - adds to panel)
+  const loadMix = useCallback(async (mix: Mix) => {
+    try {
+      // Ensure YouTube API is loaded before proceeding
+      if (!isYouTubeAPILoaded) {
+        showToast('Loading YouTube API, please wait...', 'info')
+        return
+      }
+
+
+      // Stop all current players
+      clearPlayerRefs()
+
+      // Reset to empty slots
+      const emptyPlayers = getDefaultSlots()
+      
+      // Set current mix info
+      setCurrentMixName(mix.name)
+      setCurrentMixId(mix.id)
+      setIsCurrentMixLiked(mix.is_liked || false)
+
+      // Load mix configuration
+      if (mix.config.isSlotPreset && mix.config.players.length === 1) {
+        const savedPlayer = mix.config.players[0]
+        const emptySlotIndex = emptyPlayers.findIndex(p => !p.url && !p.fileName)
+        const targetIndex = emptySlotIndex >= 0 ? emptySlotIndex : 0
+
+        emptyPlayers[targetIndex] = {
+          ...emptyPlayers[targetIndex],
+          url: savedPlayer.url,
+          volume: savedPlayer.volume,
+          isLooping: savedPlayer.isLooping,
+          type: savedPlayer.type,
+          fileName: savedPlayer.fileName,
+          videoId: savedPlayer.videoId || (savedPlayer.type === 'youtube' ? getYouTubeVideoId(savedPlayer.url) || '' : ''),
+          // Restore playlist properties
+          isPlaylist: savedPlayer.isPlaylist || false,
+          playlistId: savedPlayer.playlistId,
+          playlistTitle: savedPlayer.playlistTitle,
+          playlistVideos: savedPlayer.playlistVideos || [],
+          currentPlaylistIndex: savedPlayer.currentPlaylistIndex || 0
+        }
+      } else {
+        mix.config.players.forEach((savedPlayer, index) => {
+          if (index < emptyPlayers.length) {
+            emptyPlayers[index] = {
+              ...emptyPlayers[index],
+              url: savedPlayer.url,
+              volume: savedPlayer.volume,
+              isLooping: savedPlayer.isLooping,
+              type: savedPlayer.type,
+              fileName: savedPlayer.fileName,
+              videoId: savedPlayer.videoId || (savedPlayer.type === 'youtube' ? getYouTubeVideoId(savedPlayer.url) || '' : ''),
+              // Restore playlist properties
+              isPlaylist: savedPlayer.isPlaylist || false,
+              playlistId: savedPlayer.playlistId,
+              playlistTitle: savedPlayer.playlistTitle,
+              playlistVideos: savedPlayer.playlistVideos || [],
+              currentPlaylistIndex: savedPlayer.currentPlaylistIndex || 0
+            }
+          }
+        })
+      }
+
+      console.log('🔍 [LOAD_EXPLORE_MIX] Setting players:', emptyPlayers)
+      console.log('🔍 [LOAD_EXPLORE_MIX] Setting global volume:', mix.config.globalVolume)
+
+      setPlayers(emptyPlayers)
+      setGlobalVolume(mix.config.globalVolume)
+
+      // Create YouTube players for loaded content (similar to updateSlot behavior)
+      setTimeout(() => {
+        emptyPlayers.forEach((player, index) => {
+          if (player.url && player.type === 'youtube') {
+            // Stagger player creation to avoid conflicts
+            setTimeout(() => {
+              if (player.isPlaylist) {
+                createPlaylistPlayer(player)
+              } else {
+                createYouTubePlayer(player)
+              }
+            }, index * 150)
+          }
+        })
+        
+        // Activate global play state for loaded mixes
+        setTimeout(() => {
+          setIsGlobalPlaying(true)
+          // Always trigger play for audio files
+          emptyPlayers.forEach(player => {
+            if (player.fileName && audioRefs.current[player.id]) {
+              audioRefs.current[player.id].play().catch(error => {
+                console.log('Autoplay prevented by browser:', error)
+              })
+            }
+          })
+        }, 1000) // Longer delay to ensure players are ready
+      }, 300)
+
+      // Re-enable auto-save after mix is fully loaded
+      setTimeout(() => {
+      }, 2000) // Delay to ensure everything is stable
+
+      const itemType = mix.config.isSlotPreset ? 'Preset' : 'Mix'
+      showToast(`${itemType} "${mix.name}" loaded! 🎵`, 'success')
+    } catch (error) {
+      console.error('Error loading mix:', error)
+      showToast('Error loading mix', 'error')
+      // Re-enable auto-save even if there's an error
+    }
+  }, [clearPlayerRefs, getDefaultSlots, setPlayers, setGlobalVolume, showToast, createYouTubePlayer, setIsGlobalPlaying, isYouTubeAPILoaded, ])
+  
+  // Load random mix (replaces all slots)
+  const loadRandomMix = useCallback(async () => {
+    try {
+      // Ensure YouTube API is loaded before proceeding
+      if (!isYouTubeAPILoaded) {
+        showToast('Loading YouTube API, please wait...', 'info')
+        return
+      }
+
+
+      // Stop all current players
+      clearPlayerRefs()
+
+      // Reset to empty slots
+      const emptyPlayers = getDefaultSlots()
+      
+      // Combine all available presets
+      const weatherPresets = [
+        { name: 'Rain', url: 'https://www.youtube.com/watch?v=M-Q2Extc6z8' },
+        { name: 'Snow', url: 'https://www.youtube.com/watch?v=WoFKSR6ed2Q&t' },
+        { name: 'Birds', url: 'https://www.youtube.com/watch?v=EwgVwlcWn4Y' },
+        { name: 'Storm', url: 'https://www.youtube.com/watch?v=FfVaHQXI-TQ&t' },
+        { name: 'Vinyl', url: 'https://www.youtube.com/watch?v=DUhdSWsapuA' },
+        { name: 'Fire', url: 'https://www.youtube.com/watch?v=mSX3OyW9Rao' },
+        { name: 'Makita', url: 'https://www.youtube.com/watch?v=BFl_AvhXsOE&ab' },
+        { name: 'Cricket', url: 'https://www.youtube.com/watch?v=3u2FkPfIwBc' },
+        { name: 'Radio', url: 'https://www.youtube.com/watch?v=gm7z_27oraI&t' }
+      ]
+
+      const environmentPresets = [
+        { name: 'Oregon', url: 'https://www.youtube.com/watch?v=nZ3wV6Z68Vk' },
+        { name: 'Deep', url: 'https://www.youtube.com/watch?v=rmOzpR0AchA&t' },
+        { name: 'Swamp', url: 'https://www.youtube.com/watch?v=2pv3g5SVcfc&t' },
+        { name: 'Brazil', url: 'https://www.youtube.com/watch?v=9ScVvOI32yE' },
+        { name: 'Afternoon', url: 'https://www.youtube.com/watch?v=jtjB_Ucn8_k' },
+        { name: 'Desert', url: 'https://www.youtube.com/watch?v=v4M6kLRGGCo' },
+        { name: 'Morning', url: 'https://www.youtube.com/watch?v=zGs8ykoH_2Q&' },
+        { name: 'Relaxing', url: 'https://www.youtube.com/watch?v=u9a1EQS_9Wo&list=PLVovUzLdR8iNvRVPUEZ5jd0ibKdKlSZab' },
+        { name: 'Mount Shrine', url: 'https://www.youtube.com/watch?v=nVRbAL03GIs&t=5973s' },
+        { name: 'Cosmic City', url: 'https://youtu.be/7rgG3sboipg' },
+        { name: 'Nuketown', url: 'https://youtu.be/JTVtlfKr8qU' }
+      ]
+
+      const allPresets = [
+        ...weatherPresets,
+        ...environmentPresets,
+        ...(userMixes?.filter(mix => mix.config.isSlotPreset).map(mix => ({
+          name: mix.name,
+          url: mix.config.players[0]?.url || ''
+        })) || [])
+      ]
+
+      if (allPresets.length === 0) {
+        showToast('No presets available', 'error')
+        return
+      }
+
+      // Select exactly 4 random presets
+      const selectedPresets = []
+      
+      for (let i = 0; i < 4; i++) {
+        const randomIndex = Math.floor(Math.random() * allPresets.length)
+        selectedPresets.push(allPresets[randomIndex])
+      }
+
+      // Load selected presets into slots
+      selectedPresets.forEach((preset, index) => {
+        if (index < emptyPlayers.length) {
+          emptyPlayers[index] = {
+            ...emptyPlayers[index],
+            url: preset.url,
+            title: preset.name,
+            videoId: getYouTubeVideoId(preset.url) || '',
+            type: 'youtube' as const,
+            volume: 50,
+            isPlaying: false,
+            isLooping: false
+          }
+        }
+      })
+
+      setPlayers(emptyPlayers)
+      setCurrentMixName('Random Mix')
+      setCurrentMixId('')
+      setIsCurrentMixLiked(false)
+
+      // Create YouTube players for loaded content
+      setTimeout(() => {
+        emptyPlayers.forEach((player, index) => {
+          if (player.url && player.type === 'youtube') {
+            // Stagger player creation to avoid conflicts
+            setTimeout(() => {
+              createYouTubePlayer(player)
+            }, index * 100)
+          }
+        })
+        
+        // Activate global play state with longer delay for first load
+        setTimeout(() => {
+          setIsGlobalPlaying(true)
+        
+        }, 800)
+      }, 300)
+
+      showToast(`Random mix loaded! 🎲 (4 presets)`, 'success')
+    } catch (error) {
+      console.error('Error loading random mix:', error)
+      showToast('Error loading random mix', 'error')
+    // Re-enable auto-save even if there's an error
+    }
+}, [clearPlayerRefs, getDefaultSlots, setPlayers, setCurrentMixName, setCurrentMixId, setIsCurrentMixLiked, userMixes, showToast, getYouTubeVideoId, createYouTubePlayer, setIsGlobalPlaying, isYouTubeAPILoaded, ])
+  
+  // Load mix from explore (only loads to control bar, doesn't save to panel)
+  const loadExploreMix = useCallback(async (mix: Mix) => {
+    try {
+      // Ensure YouTube API is loaded before proceeding
+      if (!isYouTubeAPILoaded) {
+        showToast('Loading YouTube API, please wait...', 'info')
+        return
+      }
+
+
+      // Stop all current players
+      clearPlayerRefs()
+
+      // Reset to empty slots
+      const emptyPlayers = getDefaultSlots()
+      
+      // Set current mix info (but don't save to user mixes)
+      setCurrentMixName(mix.name)
+      setCurrentMixId(mix.id)
+      setIsCurrentMixLiked(mix.is_liked || false)
+
+      // Increment play count for public mixes
+      if (mix.is_public) {
+        try {
+          await mixService.incrementPlays(mix.id)
+        } catch (error) {
+          console.log('Could not increment play count:', error)
+          // Don't show error to user, just log it
+        }
+      }
+
+      // Load mix configuration
+      if (mix.config.isSlotPreset && mix.config.players.length === 1) {
+        const savedPlayer = mix.config.players[0]
+        const emptySlotIndex = emptyPlayers.findIndex(p => !p.url && !p.fileName)
+        
+        if (emptySlotIndex !== -1) {
+          emptyPlayers[emptySlotIndex] = {
+            ...savedPlayer,
+            id: `slot-${emptySlotIndex + 1}`,
+            isPlaying: false,
+            title: (savedPlayer as MediaPlayer).title || '',
+            videoId: savedPlayer.videoId || getYouTubeVideoId(savedPlayer.url) || ''
+          }
+        }
+      } else {
+        // Load all players from mix
+        mix.config.players.forEach((savedPlayer, index) => {
+          if (index < emptyPlayers.length) {
+            emptyPlayers[index] = {
+              ...savedPlayer,
+              id: `slot-${index + 1}`,
+              isPlaying: false,
+              title: (savedPlayer as MediaPlayer).title || '',
+              videoId: savedPlayer.videoId || getYouTubeVideoId(savedPlayer.url) || ''
+            }
+          }
+        })
+      }
+
+      setPlayers(emptyPlayers)
+      setGlobalVolume(mix.config.globalVolume || 50)
+      
+      // Create YouTube players for loaded content (with longer delay to ensure DOM is ready)
+      setTimeout(() => {
+        emptyPlayers.forEach((player, index) => {
+          if (player.url && player.type === 'youtube') {
+            // Stagger player creation to avoid conflicts and ensure DOM is ready
+            setTimeout(() => {
+              createYouTubePlayer(player)
+            }, index * 200 + 500) // Increased delay: 500ms base + 200ms per slot
+          }
+        })
+      }, 1000) // Increased from 200ms to 1000ms
+      
+      // CRITICAL: Activate global play state for shared links
+      setTimeout(() => {
+        setIsGlobalPlaying(true)
+        // Always trigger play for audio files
+        emptyPlayers.forEach(player => {
+          if (player.fileName && audioRefs.current[player.id]) {
+            audioRefs.current[player.id].play().catch(error => {
+              console.log('Autoplay prevented by browser:', error)
+            })
+          }
+        })
+        
+        // Re-enable auto-save after mix is fully loaded
+        setTimeout(() => {
+        }, 2000) // Additional delay to ensure everything is stable
+      }, 1000) // Longer delay to ensure players are ready
+      
+      showToast(`🎵 "${mix.name}" loaded from explore!`, 'success')
+    } catch (error) {
+      console.error('Error loading explore mix:', error)
+      showToast('Error loading mix', 'error')
+      // Re-enable auto-save even if there's an error
+    }
+  }, [clearPlayerRefs, getDefaultSlots, setPlayers, setGlobalVolume, showToast, createYouTubePlayer, setIsGlobalPlaying, isYouTubeAPILoaded, ])
+
+  // Save recent URL with title
+  const saveRecentUrl = useCallback(async (url: string) => {
+    if (!url || !isValidYouTubeUrl(url)) return
+    
+    let title = ''
+    
+    if (isYouTubePlaylist(url)) {
+      const playlistId = getYouTubePlaylistId(url)
+      if (playlistId) {
+        const playlistInfo = await fetchPlaylistInfo(playlistId)
+        title = `🎵 ${playlistInfo.title}`
+      }
+    } else {
+      const videoId = getYouTubeVideoId(url)
+      if (videoId) {
+        title = await fetchVideoTitle(videoId)
+      }
+    }
+    
+    if (title) {
+      setRecentUrls(prev => {
+        const filtered = prev.filter(u => u.url !== url)
+        const updated = [{url, title}, ...filtered].slice(0, 5)
+        localStorage.setItem('youtube-mixer-recent-urls', JSON.stringify(updated))
+        return updated
+      })
+    }
+  }, [])
+
+  // Update slot
+  const updateSlot = useCallback(async (slotId: string, url: string) => {
+    if (!url.trim()) {
+      // Clear only the specific slot without affecting others
+      clearPlayerRefs(slotId)
+      setPlayers(prev => {
+        const updated = prev.map(p => 
+          p.id === slotId ? { ...p, url: '', videoId: '', isPlaying: false, type: 'youtube' as const, fileName: undefined, videoTitle: undefined, currentTime: undefined, duration: undefined } : p
+        )
+        return updated
+      })
+
+      return
+    }
+
+
+    // Check if YouTube API is ready
+    if (!isApiReady(isYouTubeAPILoaded, showToast)) {
+      // Wait for API to load and retry
+      const checkAPI = () => {
+        if (isYouTubeAPILoaded) {
+          updateSlot(slotId, url)
+        } else {
+          setTimeout(checkAPI, 500)
+        }
+      }
+      setTimeout(checkAPI, 500)
+      setTimeout(() => {
+      }, 3000)
+      return
+    }
+
+    // Validate if it's a valid YouTube URL first
+    if (!isValidYouTubeUrl(url)) {
+      showToast('Please enter a valid YouTube URL or playlist', 'error')
+      return
+    }
+
+    // Check if it's a playlist URL
+    if (isYouTubePlaylist(url)) {
+      const playlistId = getYouTubePlaylistId(url)
+      if (!playlistId) {
+        showToast('Please enter a valid YouTube playlist URL', 'error')
+        return
+      }
+      
+      // Handle playlist - load first video
+      const playlistInfo = await fetchPlaylistInfo(playlistId)
+      showToast(`🎵 Playing playlist: "${playlistInfo.title}"`, 'success')
+      
+      // Create playlist player
+      const updatedPlayer = { 
+        id: slotId, 
+        url, 
+        videoId: '', // Will be set by iframe
+        videoTitle: playlistInfo.title,
+        isPlaying: false, 
+        type: 'youtube' as const, 
+        fileName: undefined,
+        title: `Slot ${slotId.split('-')[1]}`,
+        volume: 50,
+        isLooping: false,
+        isPlaylist: true,
+        playlistId,
+        playlistTitle: playlistInfo.title,
+        playlistVideos: [],
+        currentPlaylistIndex: 0
+      }
+
+      setPlayers(prev => 
+        prev.map(p => 
+          p.id === slotId ? { ...p, ...updatedPlayer, isPlaying: true } : p
+        )
+      )
+
+      // Create playlist iframe
+      setTimeout(() => {
+        createPlaylistPlayer(updatedPlayer)
+      }, 200)
+      return
+    }
+
+    const videoId = getYouTubeVideoId(url)
+    if (!videoId) {
+      showToast('Please enter a valid YouTube video URL', 'error')
+      return
+    }
+
+    // Check if URL is already being used in another slot
+    const existingPlayer = players.find(p => p.id !== slotId && (p.url === url || p.videoId === videoId))
+    if (existingPlayer) {
+      showToast('This URL is already playing in another slot', 'error')
+      return
+    }
+
+    await saveRecentUrl(url)
+    clearPlayerRefs(slotId)
+
+    const videoTitle = await fetchVideoTitle(videoId)
+
+    const updatedPlayer = { 
+      id: slotId, 
+      url, 
+      videoId, 
+      videoTitle, 
+      isPlaying: false, 
+      type: 'youtube' as const, 
+      fileName: undefined,
+      title: `Slot ${slotId.split('-')[1]}`,
+      volume: 50,
+      isLooping: false
+    }
+
+    setPlayers(prev => {
+      const updated = prev.map(p => 
+        p.id === slotId ? { ...p, url, videoId, isPlaying: true, type: 'youtube' as const, fileName: undefined, videoTitle } : p
+      )
+      return updated
+    })
+
+
+    setTimeout(() => {
+      createYouTubePlayer(updatedPlayer)
+      
+    }, 200)
+  }, [saveRecentUrl, showToast, clearPlayerRefs, isYouTubeAPILoaded])
+
+  // Load preset to available slot (simplified)
+  const loadPresetToAvailableSlot = useCallback((url: string) => {
+    // Check if URL is already being used
+    const videoId = getYouTubeVideoId(url)
+    const existingPlayer = players.find(p => 
+      p.url === url || (videoId && p.videoId === videoId)
+    )
+    if (existingPlayer) {
+      showToast('This URL is already playing in another slot', 'error')
+      return
+    }
+
+    const emptySlot = players.find(p => !p.url && !p.fileName)
+    if (!emptySlot) {
+      showToast('The slots are full.', 'error')
+      return
+    }
+
+    updateSlot(emptySlot.id, url)
+  }, [players, updateSlot])
+
+  // Playlist shuffle state
+  const [playlistShuffle, setPlaylistShuffle] = useState<{ [key: string]: boolean }>({})
+
+  // Toggle shuffle for specific playlist
+  const togglePlaylistShuffle = useCallback((playerId: string) => {
+    setPlaylistShuffle(prev => ({
+      ...prev,
+      [playerId]: !prev[playerId]
+    }))
+  }, [])
+
+  // Toggle all panels collapse
+  const toggleAllPanelsCollapse = useCallback(() => {
+    setAllPanelsCollapsed(prev => {
+      const newState = !prev
+      // When collapsing, also collapse individual panels
+      if (newState) {
+        setFavoritosCollapsed(true)
+        setMixesCollapsed(true)
+        setExploreCollapsed(true)
+      }
+      return newState
+    })
+  }, [])
+
+
+  // Playlist navigation functions
+  const handlePlaylistNext = useCallback((playerId: string) => {
+    const player = players.find(p => p.id === playerId)
+    if (!player || !player.isPlaylist) return
+
+    const youtubePlayer = playerRefs.current[playerId] as {
+      playVideoAt?: (index: number) => void
+      getPlaylistIndex?: () => number
+      getPlaylist?: () => string[]
+    }
+    if (youtubePlayer && typeof youtubePlayer.playVideoAt === 'function') {
+      try {
+        const currentIndex = youtubePlayer.getPlaylistIndex ? youtubePlayer.getPlaylistIndex() : 0
+        const playlist = youtubePlayer.getPlaylist ? youtubePlayer.getPlaylist() : []
+        const isShuffled = playlistShuffle[playerId] || false
+        
+        let nextIndex: number
+        if (isShuffled) {
+          // Random selection for shuffle mode
+          nextIndex = Math.floor(Math.random() * playlist.length)
+          // Avoid playing the same video if possible
+          if (playlist.length > 1 && nextIndex === currentIndex) {
+            nextIndex = (nextIndex + 1) % playlist.length
+          }
+        } else {
+          // Sequential navigation
+          nextIndex = Math.min(currentIndex + 1, playlist.length - 1)
+        }
+        
+        if (nextIndex !== currentIndex) {
+          youtubePlayer.playVideoAt(nextIndex)
+          const shuffleText = isShuffled ? '🔀 Shuffled' : '⏭️ Next'
+          showToast(`${shuffleText} video in playlist`, 'info')
+        } else {
+          const shuffleText = isShuffled ? '🔀 Shuffled' : '⏭️ Already at last'
+          showToast(`${shuffleText} video`, 'info')
+        }
+      } catch (error) {
+        showToast('Playlist navigation error', 'error')
+      }
+    } else {
+      showToast('Playlist navigation not available', 'error')
+    }
+  }, [players, showToast, playlistShuffle])
+
+  const handlePlaylistPrevious = useCallback((playerId: string) => {
+    const player = players.find(p => p.id === playerId)
+    if (!player || !player.isPlaylist) return
+
+    const youtubePlayer = playerRefs.current[playerId] as {
+      playVideoAt?: (index: number) => void
+      getPlaylistIndex?: () => number
+      getPlaylist?: () => string[]
+    }
+    if (youtubePlayer && typeof youtubePlayer.playVideoAt === 'function') {
+      try {
+        const currentIndex = youtubePlayer.getPlaylistIndex ? youtubePlayer.getPlaylistIndex() : 0
+        const playlist = youtubePlayer.getPlaylist ? youtubePlayer.getPlaylist() : []
+        const isShuffled = playlistShuffle[playerId] || false
+        
+        let previousIndex: number
+        if (isShuffled) {
+          // Random selection for shuffle mode
+          previousIndex = Math.floor(Math.random() * playlist.length)
+          // Avoid playing the same video if possible
+          if (playlist.length > 1 && previousIndex === currentIndex) {
+            previousIndex = (previousIndex - 1 + playlist.length) % playlist.length
+          }
+        } else {
+          // Sequential navigation
+          previousIndex = Math.max(currentIndex - 1, 0)
+        }
+        
+        if (previousIndex !== currentIndex) {
+          youtubePlayer.playVideoAt(previousIndex)
+          const shuffleText = isShuffled ? '🔀 Shuffled' : '⏮️ Previous'
+          showToast(`${shuffleText} video in playlist`, 'info')
+        } else {
+          const shuffleText = isShuffled ? '🔀 Shuffled' : '⏮️ Already at first'
+          showToast(`${shuffleText} video`, 'info')
+        }
+      } catch (error) {
+        showToast('Playlist navigation error', 'error')
+      }
+    } else {
+      showToast('Playlist navigation not available', 'error')
+    }
+  }, [players, showToast, playlistShuffle])
+
+  // Load preset to specific slot (for drag and drop) - alias for updateSlot
+  const loadPresetToSpecificSlot = updateSlot
+
+  // Fade audio in/out helper
+  const fadeAudio = useCallback((audio: HTMLAudioElement, targetVolume: number, duration: number = 500) => {
+    const startVolume = audio.volume
+    const volumeChange = targetVolume - startVolume
+    const startTime = Date.now()
+
+    const fade = () => {
+      const elapsed = Date.now() - startTime
+      const progress = Math.min(elapsed / duration, 1)
+      
+      // Use easing function for smoother transition
+      const easeInOut = progress < 0.5 
+        ? 2 * progress * progress 
+        : 1 - Math.pow(-2 * progress + 2, 2) / 2
+      
+      audio.volume = startVolume + (volumeChange * easeInOut)
+      
+      if (progress < 1) {
+        requestAnimationFrame(fade)
+      } else {
+        // Ensure final volume is exact
+        audio.volume = targetVolume
+      }
+    }
+    
+    requestAnimationFrame(fade)
+  }, [])
+
+  // Toggle play with background sync
+  const togglePlay = useCallback((playerId: string) => {
+    const currentPlayer = players.find(p => p.id === playerId)
+    if (!currentPlayer) return
+
+    if (currentPlayer.type === 'youtube' && playerRefs.current[playerId]) {
+      const player = playerRefs.current[playerId]
+      if (currentPlayer.isPlaying) {
+        player.pauseVideo()
+        
+        // Sync background player pause for slot 1
+        if (playerId === 'slot-1') {
+          syncBackgroundPlayer('pauseVideo')
+        }
+      } else {
+        // On mobile, pause other YouTube videos before starting new one
+        if (isMobile) {
+          players.forEach(p => {
+            if (p.id !== playerId && p.type === 'youtube' && p.isPlaying && playerRefs.current[p.id]) {
+              playerRefs.current[p.id].pauseVideo()
+            }
+          })
+        }
+        player.playVideo()
+        
+        // Sync background player play for slot 1
+        if (playerId === 'slot-1') {
+          syncBackgroundPlayer('playVideo')
+        }
+      }
+    } else if (currentPlayer.type === 'audio' && audioRefs.current[playerId]) {
+      const audio = audioRefs.current[playerId]
+      const targetVolume = (globalVolume / 100) * (currentPlayer.volume / 100)
+      
+      if (currentPlayer.isPlaying) {
+        // Fade out then pause
+        fadeAudio(audio, 0, 300)
+        setTimeout(() => {
+          audio.pause()
+        }, 300)
+      } else {
+        // On mobile, pause other audio files before starting new one
+        if (isMobile) {
+          players.forEach(p => {
+            if (p.id !== playerId && p.type === 'audio' && p.isPlaying && audioRefs.current[p.id]) {
+              const otherAudio = audioRefs.current[p.id]
+              fadeAudio(otherAudio, 0, 200)
+              setTimeout(() => {
+                otherAudio.pause()
+              }, 200)
+            }
+          })
+        }
+        
+        // Play then fade in
+        audio.play().then(() => {
+          audio.volume = 0
+          fadeAudio(audio, targetVolume, 300)
+        }).catch(error => {
+          console.log('Autoplay prevented by browser:', error)
+        })
+      }
+    }
+  }, [players, globalVolume, fadeAudio, isMobile, backgroundVideoEnabled])
+
+  // Global play/pause with fade effects and state validation
+  const toggleGlobalPlayWithFade = useCallback(() => {
+    // First validate state before proceeding
+    
+    const activePlayers = players.filter(p => (p.url || p.fileName) && p.type === 'audio')
+    
+    if (isGlobalPlaying) {
+      // Fade out all audio players
+      activePlayers.forEach(player => {
+        const audio = audioRefs.current[player.id]
+        if (audio) {
+          fadeAudio(audio, 0, 400)
+          setTimeout(() => {
+            audio.pause()
+          }, 400)
+        }
+      })
+      
+      // Pause YouTube players immediately (they don't need fade)
+      players.forEach(player => {
+        if (player.type === 'youtube' && playerRefs.current[player.id]) {
+          try {
+            playerRefs.current[player.id].pauseVideo()
+          } catch (error) {
+            console.warn('Error pausing YouTube player:', error)
+          }
+        }
+      })
+    } else {
+      // Play all players
+      players.forEach(player => {
+        if (player.type === 'youtube' && playerRefs.current[player.id]) {
+          try {
+            playerRefs.current[player.id].playVideo()
+          } catch (error) {
+            console.warn('Error playing YouTube player:', error)
+          }
+        } else if (player.type === 'audio' && audioRefs.current[player.id]) {
+          const audio = audioRefs.current[player.id]
+          const targetVolume = (globalVolume / 100) * (player.volume / 100)
+          
+          audio.play().then(() => {
+            audio.volume = 0
+            fadeAudio(audio, targetVolume, 400)
+          }).catch(error => {
+            console.log('Autoplay prevented by browser:', error)
+          })
+        }
+      })
+    }
+    
+    toggleGlobalPlay()
+  }, [players, isGlobalPlaying, globalVolume, fadeAudio, toggleGlobalPlay])
+
+  // Vinyl toggle - controls global play state
+  const toggleVinyl = useCallback(() => {
+    toggleGlobalPlayWithFade()
+  }, [toggleGlobalPlayWithFade])
+
+  // Set volume
+  const setVolume = useCallback((playerId: string, volume: number) => {
+    const currentPlayer = players.find(p => p.id === playerId)
+    if (!currentPlayer) return
+
+    const finalVolume = (globalVolume / 100) * (volume / 100) * 100
+
+    if (currentPlayer.type === 'youtube' && playerRefs.current[playerId]) {
+      playerRefs.current[playerId].setVolume(finalVolume)
+    } else if (currentPlayer.type === 'audio' && audioRefs.current[playerId]) {
+      audioRefs.current[playerId].volume = finalVolume / 100
+    }
+    
+    setPlayers(prev => 
+      prev.map(p => 
+        p.id === playerId ? { ...p, volume } : p
+      )
+    )
+  }, [globalVolume, players, setPlayers])
+
+
+  // Set playback rate
+  const setPlaybackRate = useCallback((playerId: string, rate: number) => {
+    const currentPlayer = players.find(p => p.id === playerId)
+    if (!currentPlayer) return
+
+    if (currentPlayer.type === 'youtube' && playerRefs.current[playerId]) {
+      const player = playerRefs.current[playerId] as { setPlaybackRate?: (rate: number) => void }
+      if (player.setPlaybackRate) {
+        player.setPlaybackRate(rate)
+      }
+    } else if (currentPlayer.type === 'audio' && audioRefs.current[playerId]) {
+      audioRefs.current[playerId].playbackRate = rate
+    }
+    
+    setPlayers(prev => 
+      prev.map(p => 
+        p.id === playerId ? { ...p, playbackRate: rate } : p
+      )
+    )
+  }, [players, setPlayers])
+
+  // Seek to time with background sync
+  const seekTo = useCallback((playerId: string, time: number) => {
+    const currentPlayer = players.find(p => p.id === playerId)
+    if (!currentPlayer) return
+
+    if (currentPlayer.type === 'youtube' && playerRefs.current[playerId]) {
+      const player = playerRefs.current[playerId] as { seekTo?: (time: number, allowSeekAhead: boolean) => void }
+      if (player.seekTo) {
+        player.seekTo(time, true)
+        
+        // Sync background player for slot 1
+        if (playerId === 'slot-1') {
+          syncBackgroundPlayer('seekTo', [time, true])
+        }
+      }
+    } else if (currentPlayer.type === 'audio' && audioRefs.current[playerId]) {
+      const audio = audioRefs.current[playerId]
+      audio.currentTime = time
+      // Update state immediately for audio
+      setPlayers(prev => 
+        prev.map(p => 
+          p.id === playerId ? { ...p, currentTime: time } : p
+        )
+      )
+      return // Early return for audio files
+    }
+    
+    // Update state for YouTube players
+    setPlayers(prev => 
+      prev.map(p => 
+        p.id === playerId ? { ...p, currentTime: time } : p
+      )
+    )
+  }, [players, setPlayers, backgroundVideoEnabled])
+
+  // File upload
+  const handleFileUpload = useCallback((slotId: string, file: File) => {
+    if (!file.type.startsWith('audio/')) {
+      showToast('Please select only audio files', 'error')
+      return
+    }
+
+    const fileName = file.name
+    
+    // Check if file is already being used in another slot
+    const existingPlayer = players.find(p => p.id !== slotId && p.fileName === fileName)
+    if (existingPlayer) {
+      showToast('This file is already playing in another slot', 'error')
+      return
+    }
+
+    // Check if the target slot is already occupied (for drag & drop)
+    const targetPlayer = players.find(p => p.id === slotId)
+    if (targetPlayer && (targetPlayer.url || targetPlayer.fileName)) {
+      showToast('This slot is already occupied. Clear it first.', 'error')
+      return
+    }
+
+    const url = URL.createObjectURL(file)
+
+    clearPlayerRefs(slotId)
+
+    setPlayers(prev => 
+      prev.map(p => 
+        p.id === slotId ? { 
+          ...p, 
+          url, 
+          videoId: '', 
+          type: 'audio', 
+          fileName,
+          isPlaying: false 
+        } : p
+      )
+    )
+
+    const audio = new Audio(url)
+    audio.volume = (players.find(p => p.id === slotId)?.volume || 50) / 100
+    audio.crossOrigin = 'anonymous'
+    
+    // Set duration when metadata loads
+    audio.addEventListener('loadedmetadata', () => {
+      setPlayers(prev => 
+        prev.map(p => 
+          p.id === slotId ? { ...p, duration: audio.duration } : p
+        )
+      )
+    })
+    
+    // Update currentTime periodically for audio files
+    audio.addEventListener('timeupdate', () => {
+      setPlayers(prev => 
+        prev.map(p => 
+          p.id === slotId ? { ...p, currentTime: audio.currentTime } : p
+        )
+      )
+    })
+    
+    audio.addEventListener('ended', () => {
+      setPlayers(prev => {
+        const currentPlayer = prev.find(p => p.id === slotId)
+        if (currentPlayer?.isLooping) {
+          audio.currentTime = 0
+          audio.play()
+          return prev // Keep current state
+        } else {
+          return prev.map(p => 
+            p.id === slotId ? { ...p, isPlaying: false } : p
+          )
+        }
+      })
+    })
+    audio.addEventListener('play', () => {
+      setPlayers(prev => 
+        prev.map(p => 
+          p.id === slotId ? { ...p, isPlaying: true } : p
+        )
+      )
+    })
+    audio.addEventListener('pause', () => {
+      setPlayers(prev => 
+        prev.map(p => 
+          p.id === slotId ? { ...p, isPlaying: false } : p
+        )
+      )
+    })
+    audioRefs.current[slotId] = audio
+
+    // Always autoplay audio files
+    audio.play().catch(error => {
+      console.log('Autoplay prevented by browser:', error)
+    })
+    
+    // Update player state to reflect playing status
+    setPlayers(prev => 
+      prev.map(p => 
+        p.id === slotId ? { ...p, isPlaying: true } : p
+      )
+    )
+  }, [players, showToast, setPlayers, clearPlayerRefs])
+
+  // Handle login
+  const handleLogin = useCallback(async () => {
+    const isLocalhost = typeof window !== 'undefined' && 
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    
+    if (isLocalhost) {
+      showToast('🚀 Login with Google is only available in production. Deploy your app to test authentication.', 'info')
+      return
+    }
+
+    try {
+      await authService.signInWithGoogle()
+    } catch (error) {
+      console.error('Error logging in:', error)
+      showToast('Error logging in. Please try again.', 'error')
+    }
+  }, [showToast])
+
+  // Handle logout
+  const handleLogout = useCallback(async () => {
+    try {
+      await signOut()
+      setUserMixes([])
+      showToast('Logged out successfully!', 'info')
+    } catch (error) {
+      console.error('Error logging out:', error)
+      showToast('Error logging out', 'error')
+    }
+  }, [signOut, showToast])
+
+  // Handle share mix
+  const handleShareMix = useCallback(async (mix: Mix) => {
+    // Use slug if available, otherwise fallback to ID
+    const shareUrl = generateShareUrl(mix, window.location.origin, true)
+    
+    try {
+      // Simple clipboard copy
+      await navigator.clipboard.writeText(shareUrl)
+      showToast('🎵 Mix link copied!', 'success')
+    } catch {
+      // Fallback for older browsers
+      const textarea = document.createElement('textarea')
+      textarea.value = shareUrl
+      document.body.appendChild(textarea)
+      textarea.select()
+      document.execCommand('copy')
+      document.body.removeChild(textarea)
+      showToast('Link copied to clipboard!', 'success')
+    }
+  }, [showToast])
+
+  // Handle like mix
+  const handleLikeMix = useCallback(async (mixId: string) => {
+    if (!requireAuth()) return
+
+    try {
+      const isLiked = await mixService.toggleLike(mixId)
+      
+      setPublicMixes(prev => 
+        prev.map(mix => 
+          mix.id === mixId 
+            ? { 
+                ...mix, 
+                likes_count: mix.likes_count + (isLiked ? 1 : -1),
+                is_liked: isLiked
+              }
+            : mix
+        )
+      )
+      
+      // Update current mix like status if it's the same mix
+      if (currentMixId === mixId) {
+        setIsCurrentMixLiked(isLiked)
+      }
+      
+      // Reload user mixes to show liked mixes in panel
+      await loadUserMixes()
+      
+      if (isLiked) {
+        showToast('❤️ Mix liked and saved to your panel!', 'success')
+      } else {
+        showToast('Mix unliked and removed from panel', 'info')
+      }
+    } catch (error) {
+      console.error('Error toggling like:', error)
+      showToast('Error liking mix', 'error')
+    }
+  }, [requireAuth, showToast, loadUserMixes, currentMixId])
+  
+  // Handle like current mix (for MasterControlsBar)
+  const handleLikeCurrentMix = useCallback(async () => {
+    if (!currentMixId) return
+    await handleLikeMix(currentMixId)
+  }, [currentMixId, handleLikeMix])
+  
+  // Auto-detect mix name from loaded content
+  const detectMixName = useCallback(() => {
+    // Check if we have any active players with content
+    const activePlayers = players.filter(p => p.url || p.fileName)
+    
+    if (activePlayers.length === 0) {
+      // No active content, clear mix info
+      setCurrentMixName('')
+      setCurrentMixId('')
+      setIsCurrentMixLiked(false)
+      return
+    }
+    
+    // If we have active content but no current mix name, show a generic name
+    if (!currentMixName && activePlayers.length > 0) {
+      const hasYouTube = activePlayers.some(p => p.url && p.type === 'youtube')
+      const hasAudio = activePlayers.some(p => p.fileName && p.type === 'audio')
+      
+      if (hasYouTube && hasAudio) {
+        setCurrentMixName('Custom Mix')
+      } else if (hasYouTube) {
+        setCurrentMixName('YouTube Mix')
+      } else if (hasAudio) {
+        setCurrentMixName('Audio Mix')
+      } else {
+        setCurrentMixName('Custom Mix')
+      }
+    }
+  }, [players, currentMixName])
+  
+  // Monitor players to auto-detect mix name
+  useEffect(() => {
+    detectMixName()
+  }, [detectMixName])
+
+  // Utility functions for URL management
+  const waitForDOMElements = useCallback((slotIds: string[]): Promise<void> => {
+    return new Promise((resolve) => {
+      const checkElements = () => {
+        const allElementsExist = slotIds.every(slotId => 
+          document.getElementById(slotId) !== null
+        )
+        
+        if (allElementsExist) {
+          resolve()
+        } else {
+          setTimeout(checkElements, 100)
+        }
+      }
+      checkElements()
+    })
+  }, [])
+
+  // loadSlotsFromURLData function removed - URL loading functionality disabled
+  
+  // Clean URL parameters on page load (but keep slots and mix parameters)
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams(window.location.search)
+      const hasLoginParam = urlParams.has('login')
+      
+      // Only clean login parameter, preserve mix and autoplay for URL loading
+      if (hasLoginParam) {
+        const newUrl = new URL(window.location.href)
+        newUrl.searchParams.delete('login')
+        
+        // Update browser URL without triggering navigation
+        window.history.replaceState({}, '', newUrl.toString())
+      }
+    }
+  }, [])
+
+  // Auto-load mix from URL parameter - functionality moved to useURLSync hook
+
+  // Use simplified URL sync hook - URL loading functionality removed
+  const { isLoadingFromURL } = useURLSync()
+
+
+
+
+  // Clear slot with improved state management
+  const clearSlot = useCallback((slotId: string) => {
+    console.log('🗑️ [CLEAR_SLOT] Clearing slot:', slotId)
+    
+    // Stop the specific player before clearing
+    const currentPlayer = players.find(p => p.id === slotId)
+    if (currentPlayer?.isPlaying) {
+      if (currentPlayer.type === 'youtube' && playerRefs.current[slotId]) {
+        try {
+          playerRefs.current[slotId].pauseVideo()
+        } catch (error) {
+          console.warn('Error pausing YouTube player:', error)
+        }
+      } else if (currentPlayer.type === 'audio' && audioRefs.current[slotId]) {
+        try {
+          audioRefs.current[slotId].pause()
+        } catch (error) {
+          console.warn('Error pausing audio player:', error)
+        }
+      }
+    }
+    
+    // Special handling for slot 1 - clear background video
+    if (slotId === 'slot-1') {
+      try {
+        const backgroundElement = document.getElementById('background-slot-1')
+        if (backgroundElement) {
+          // Clear the background element completely
+          backgroundElement.innerHTML = ''
+          console.log('Cleared background video for slot 1')
+        }
+      } catch (error) {
+        console.warn('Error clearing background video:', error)
+      }
+    }
+    
+    // Clear the player references immediately
+    clearPlayerRefs(slotId)
+    
+    // Update the player state to empty
+    setPlayers(prev => 
+      prev.map(p => 
+        p.id === slotId ? { 
+          ...p, 
+          url: '', 
+          videoId: '', 
+          isPlaying: false, 
+          type: 'youtube', 
+          fileName: undefined, 
+          videoTitle: undefined, 
+          currentTime: undefined, 
+          duration: undefined,
+          // Reset playlist properties
+          isPlaylist: false,
+          playlistId: undefined,
+          playlistTitle: undefined,
+          playlistVideos: [],
+          currentPlaylistIndex: 0
+        } : p
+      )
+    )
+    
+    // Check if any other players are still playing after clearing this slot
+    setTimeout(() => {
+      setPlayers(prev => {
+        const remainingPlayers = prev.filter(p => p.id !== slotId)
+        const hasAnyContent = remainingPlayers.some(p => p.url || p.fileName)
+        
+        // Only update global play state if this was the last slot with content
+        // Don't change global play state if other slots still have content
+        if (!hasAnyContent) {
+          console.log('🗑️ [CLEAR_SLOT] Last slot cleared - stopping global play')
+          setIsGlobalPlaying(false)
+        } else {
+          console.log('🗑️ [CLEAR_SLOT] Other slots still have content - keeping global play state')
+        }
+        
+        return prev
+      })
+      
+      // URL sync removed - no automatic URL updates
+    }, 100)
+  }, [players, setIsGlobalPlaying, playerRefs, audioRefs, clearPlayerRefs, setPlayers])
+
+  // Clear all slots (including vinyl slot)
+  const clearAllSlots = useCallback(() => {
+    console.log('🗑️ [CLEAR_ALL_SLOTS] Clearing all slots')
+    
+    clearPlayerRefs()
+    setPlayers(getDefaultSlots())
+    setIsGlobalPlaying(false)
+    
+    // Clear current mix info
+    setCurrentMixName('')
+    setCurrentMixId('')
+    setIsCurrentMixLiked(false)
+    
+    
+    // URL sync removed - no automatic URL updates
+  }, [clearPlayerRefs, getDefaultSlots, setPlayers, setIsGlobalPlaying])
+
+
+  // Handle delete mix
+  const handleDeleteMix = useCallback((mixId: string) => {
+    if (!requireAuth()) return
+    
+    setShowConfirmDialog({
+      title: 'Delete Mix',
+      message: 'Are you sure you want to delete this mix? This action cannot be undone.',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          setLoadingMixes(true)
+          await mixService.deleteMix(mixId)
+          await loadUserMixes()
+          showToast('Mix deleted successfully!', 'success')
+        } catch (error) {
+          console.error('Error deleting mix:', error)
+          showToast('Error deleting mix', 'error')
+        } finally {
+          setLoadingMixes(false)
+          setShowConfirmDialog(null)
+        }
+      }
+    })
+  }, [requireAuth, loadUserMixes, showToast])
+
+  // Handle rename mix
+  const handleRenameMix = useCallback(async (mixId: string, newName: string) => {
+    if (!requireAuth()) return
+    
+    if (!newName.trim()) {
+      showToast('Mix name cannot be empty', 'error')
+      return
+    }
+
+    try {
+      setLoadingMixes(true)
+      await mixService.updateMix(mixId, { name: newName.trim() })
+      await loadUserMixes()
+      showToast('Mix renamed successfully!', 'success')
+    } catch (error) {
+      console.error('Error renaming mix:', error)
+      showToast('Error renaming mix', 'error')
+    } finally {
+      setLoadingMixes(false)
+    }
+  }, [requireAuth, loadUserMixes, showToast])
+
+  // Handle open slot preset dialog
+  const handleOpenSlotPresetDialog = useCallback((slotId: string) => {
+    const player = players.find(p => p.id === slotId)
+    if (!player) return
+
+    if (!requireAuth()) return
+
+    if (!player.url && !player.fileName) {
+      showToast('This slot is empty', 'error')
+      return
+    }
+
+    const suggestedName = player.videoTitle || player.fileName || `Slot ${slotId.split('-')[1]}`
+    setSlotPresetName(suggestedName.substring(0, 50))
+    setShowSlotPresetDialog({ slotId, player })
+  }, [players, requireAuth, showToast])
+
+  // Handle autoplay consent
+  const handleAutoplayAccept = useCallback(() => {
+    setShowAutoplayConsent(false)
+    showToast('Auto-play ativado! 🎵', 'success')
+  }, [showToast])
+
+  const handleAutoplayDismiss = useCallback(() => {
+    setShowAutoplayConsent(false)
+    showToast('Auto-play permanece ativo', 'info')
+  }, [showToast])
+
+  // Effects
+  useEffect(() => {
+    if (user) {
+      loadUserMixes()
+    } else {
+      setUserMixes([])
+    }
+  }, [user, loadUserMixes])
+
+  // Periodic state validation to prevent issues
+  useEffect(() => {
+    const interval = setInterval(() => {
+      // Only validate if there are active players to avoid unnecessary checks
+      const hasActivePlayers = players.some(p => p.url || p.fileName)
+      if (hasActivePlayers) {
+      }
+    }, 10000) // Check every 10 seconds
+
+    return () => clearInterval(interval)
+  }, [players])
+
+  // Initialize app
+  useEffect(() => {
+    const initializeApp = async () => {
+      // Wait for YouTube API to load
+      if (isYouTubeAPILoaded) {
+        setIsInitializing(false)
+      }
+    }
+    
+    initializeApp()
+  }, [isYouTubeAPILoaded])
+
+  // Check autoplay consent on mount
+  useEffect(() => {
+    const hasConsented = localStorage.getItem('youtube-mixer-autoplay-consent')
+    if (!hasConsented) {
+      setShowAutoplayConsent(true)
+    }
+  }, [])
+
+  // Mobile detection
+  useEffect(() => {
+    const detectMobile = () => {
+      const mobileRegex = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i
+      const isMobileDevice = mobileRegex.test(navigator.userAgent)
+      setIsMobile(isMobileDevice)
+      
+      if (isMobileDevice) {
+        // Show warning after a short delay to not be intrusive
+        setTimeout(() => {
+          setShowMobileWarning(true)
+        }, 2000)
+      }
+    }
+    
+    detectMobile()
+  }, [])
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      // Prevent shortcuts when typing in inputs
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+        return
+      }
+
+      switch (event.code) {
+        case 'Space':
+          event.preventDefault()
+          toggleGlobalPlayWithFade()
+          showToast(isGlobalPlaying ? '⏸️ Paused' : '▶️ Playing', 'info')
+          break
+        case 'KeyH':
+          if (event.ctrlKey || event.metaKey) {
+            event.preventDefault()
+            setHideAllVideos(prev => !prev)
+            showToast(hideAllVideos ? '👁️ Videos shown' : '🙈 Videos hidden', 'info')
+          }
+          break
+        case 'KeyL':
+          if (event.ctrlKey || event.metaKey) {
+            event.preventDefault()
+            clearAllSlots()
+            showToast('🗑️ All slots cleared', 'info')
+          }
+          break
+        case 'KeyS':
+          if (event.ctrlKey || event.metaKey) {
+            event.preventDefault()
+            if (user) {
+              setShowSaveDialog(true)
+            } else {
+              setShowAuthDialog(true)
+            }
+          }
+          break
+        case 'Escape':
+          // Close any open dialogs
+          setShowSaveDialog(false)
+          setShowAuthDialog(false)
+          setShowSlotPresetDialog(null)
+          setShowChangelogDialog(false)
+          setShowKeyboardHelp(false)
+          setShowConfirmDialog(null)
+          break
+        case 'F1':
+          event.preventDefault()
+          setShowKeyboardHelp(prev => !prev)
+          break
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [toggleGlobalPlayWithFade, isGlobalPlaying, hideAllVideos, clearAllSlots, user, showToast])
+
+  // Reload public mixes when user changes to update like status
+  useEffect(() => {
+    if (publicMixes.length > 0) {
+      loadPublicMixes(mixSortBy)
+    }
+  }, [user, loadPublicMixes, mixSortBy])
+
+  // Load public mixes when explore panel is first expanded
+  useEffect(() => {
+    if (!exploreCollapsed && publicMixes.length === 0) {
+      loadPublicMixes(mixSortBy)
+    }
+  }, [exploreCollapsed, publicMixes.length, loadPublicMixes, mixSortBy])
+
+  useEffect(() => {
+    const saved = localStorage.getItem('youtube-mixer-recent-urls')
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved)
+        // Handle both old format (string[]) and new format ({url, title}[])
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          if (typeof parsed[0] === 'string') {
+            // Old format - convert to new format
+            const converted = parsed.map((url: string) => ({url, title: `Video ${getYouTubeVideoId(url)?.substring(0, 8) || 'Unknown'}...`}))
+            setRecentUrls(converted)
+          } else {
+            // New format
+            setRecentUrls(parsed)
+          }
+        }
+      } catch (e) {
+        console.error('Error loading recent URLs:', e)
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      // Only close suggestions if clicking outside of suggestion dropdowns
+      const target = e.target as Element
+      if (!target.closest('[data-suggestions]')) {
+        setShowSuggestions({})
+      }
+    }
+    document.addEventListener('click', handleClickOutside)
+    return () => document.removeEventListener('click', handleClickOutside)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      toasts.forEach(toast => {
+        if (toast.timeout) clearTimeout(toast.timeout)
+      })
+    }
+  }, [toasts])
+
+  // Get slot 1 player for background video
+  const slot1Player = players.find(p => p.id === 'slot-1')
+  const hasSlot1Content = slot1Player?.url || slot1Player?.fileName
+
+  // Clear background when slot 1 is empty or background is disabled
+  useEffect(() => {
+    if (!backgroundVideoEnabled || !slot1Player?.videoId || !slot1Player?.url) {
+      // Clear background when slot 1 is empty or background is disabled
+      const backgroundElement = document.getElementById('background-slot-1')
+      if (backgroundElement) {
+        backgroundElement.innerHTML = ''
+      }
+    }
+  }, [backgroundVideoEnabled, slot1Player?.videoId, slot1Player?.url])
+
+  // Disable scroll when hide all panels is active
+  useEffect(() => {
+    if (hideAllPanels) {
+      // Disable scroll
+      document.body.style.overflow = 'hidden'
+      document.documentElement.style.overflow = 'hidden'
+    } else {
+      // Re-enable scroll
+      document.body.style.overflow = 'unset'
+      document.documentElement.style.overflow = 'unset'
+    }
+
+    // Cleanup on unmount
+    return () => {
+      document.body.style.overflow = 'unset'
+      document.documentElement.style.overflow = 'unset'
+    }
+  }, [hideAllPanels])
+
+  return (
+    <div className="min-h-screen bg-theme text-theme font-mono p-4 pb-20 theme-transition relative">
+      {/* Structured Data for SEO */}
+      {currentMixId && players.some(p => p.url || p.fileName) && (
+        <MixStructuredData
+          mix={{
+            id: currentMixId,
+            name: currentMixName || 'Custom Mix',
+            slug: '', // Will be populated if available
+            description: 'A curated mix created with YouTube Mixer',
+            is_public: true, // Assume public for shared mixes
+            likes_count: 0,
+            plays_count: 0,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+            profiles: user ? { name: user.user_metadata?.name || 'Anonymous' } : undefined,
+            config: {
+              players: players.filter(p => p.url || p.fileName).map(p => ({
+                url: p.url,
+                videoTitle: p.videoTitle || p.fileName,
+                type: p.type
+              }))
+            }
+          }}
+          baseUrl={typeof window !== 'undefined' ? window.location.origin : 'https://vsn-labs.vercel.app'}
+        />
+      )}
+      {/* Background Video - Slot 1 Mirror */}
+      {hasSlot1Content && slot1Player?.type === 'youtube' && backgroundVideoEnabled && (
+        <div 
+          className="fixed inset-0 z-0 pointer-events-none overflow-hidden"
+          style={{
+            background: 'linear-gradient(45deg, rgba(0,0,0,0.6), rgba(0,0,0,0.4))',
+            backdropFilter: 'blur(20px)'
+          }}
+        >
+          {/* Clone the slot 1 player as background */}
+          <div 
+            id="background-slot-1" 
+            className="w-full h-full"
+            style={{
+              transform: 'scale(1.2)',
+              opacity: 0.25,
+              filter: 'blur(2px)',
+              objectFit: 'cover'
+            }}
+          />
+        </div>
+      )}
+      
+      <div className={`max-w-6xl mx-auto transition-all duration-300 ${showAutoplayConsent ? 'pt-20' : ''} relative z-10 ${hideAllPanels ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}>
+        {/* Header with Authentication */}
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-col gap-2">
+            <h1 className="text-2xl tracking-wider text-theme">
+              [YOUTUBE MIXER] 
+              {hasSlot1Content && (
+                <span className="text-xs text-theme-accent ml-2 opacity-80" title="Background video mirroring slot 1">
+                  🎬
+                </span>
+              )}
+              <button 
+                onClick={() => setShowChangelogDialog(true)}
+                className="text-xs text-theme-secondary hover:text-accent transition-all duration-200 cursor-pointer underline decoration-dotted underline-offset-2 hover:scale-105"
+                title="View changelog"
+              >
+                        v0.2.2
+              </button>
+            </h1>
+            <div className="flex items-center gap-2 text-xs text-theme-secondary">
+              <span>Press</span>
+              <kbd className="px-1.5 py-0.5 glass-theme border-theme rounded text-[10px] font-mono">F1</kbd>
+              <span>for shortcuts</span>
+              <span className="mx-2">•</span>
+            </div>
+          </div>
+          
+          <div className="flex items-center gap-4">
+            {/* Theme Controls */}
+            <ThemeToggle />
+            
+            {user ? (
+              <>
+                <TextButton
+                  onClick={() => setShowSaveDialog(true)}
+                  disabled={loadingMixes}
+                  icon={<div>💾</div>}
+                  variant="success"
+                  size="medium"
+                >
+                  SAVE
+                </TextButton>
+                
+                <TextButton
+                  onClick={() => {
+                    setExploreCollapsed(!exploreCollapsed)
+                    if (exploreCollapsed) loadPublicMixes(mixSortBy)
+                  }}
+                  disabled={loadingMixes}
+                  icon={<Eye size={16} />}
+                  variant="secondary"
+                  size="medium"
+                  className="text-theme-secondary hover:text-theme"
+                >
+                  EXPLORE
+                </TextButton>
+
+                <div className="flex items-center gap-2 text-sm">
+                  <User size={14} className="text-theme-secondary" />
+                  <span className="text-theme max-w-32 truncate" title={user.user_metadata?.name || user.email}>
+                    {user.user_metadata?.name || user.email}
+                  </span>
+                  <button
+                    onClick={handleLogout}
+                    className="text-theme-secondary hover:text-red-400 transition-colors p-1 cursor-pointer"
+                    title="Logout"
+                  >
+                    <LogOut size={14} />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <TextButton
+                onClick={handleLogin}
+                disabled={authLoading}
+                icon={<User size={16} />}
+                variant="primary"
+                size="medium"
+              >
+                {authLoading ? 'LOADING...' : 'LOGIN'}
+              </TextButton>
+            )}
+          </div>
+        </div>
+
+        {/* Autoplay Consent Banner */}
+        {showAutoplayConsent && (
+          <AutoplayConsentBanner
+            onAccept={handleAutoplayAccept}
+            onDismiss={handleAutoplayDismiss}
+          />
+        )}
+
+        {/* Mobile Warning Banner */}
+        {showMobileWarning && isMobile && (
+          <div className="fixed top-4 left-4 right-4 z-40 glass-theme border border-[var(--theme-accent)]/30 rounded-lg p-3 backdrop-blur-sm">
+            <div className="flex items-start gap-3">
+              <div className="text-[var(--theme-accent)] text-lg">📱</div>
+              <div className="flex-1">
+                <div className="text-sm text-[var(--theme-text)] font-medium mb-1">
+                  Mobile Device Detected
+                </div>
+                <div className="text-xs text-[var(--theme-text-secondary)] leading-relaxed">
+                  Due to mobile browser limitations, only one YouTube video can play at a time. 
+                  Use a desktop browser to enjoy the full experience.
+                </div>
+              </div>
+              <button
+                onClick={() => setShowMobileWarning(false)}
+                className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-colors p-1"
+                title="Dismiss"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Collapse All Panels Button - Floating */}
+        <div className="flex justify-center mb-2">
+          <button
+            onClick={toggleAllPanelsCollapse}
+            className="group relative px-3 py-2 text-xs text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-all duration-300 font-mono cursor-pointer"
+            title={allPanelsCollapsed ? 'Show all panels' : 'Hide all panels'}
+          >
+            {/* Subtle background on hover */}
+            <div className="absolute inset-0 bg-[var(--theme-glass-hover)] rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
+            
+            {/* Icon with smooth rotation */}
+            <div className="relative flex items-center gap-2">
+              <div className={`transform transition-transform duration-300 ${allPanelsCollapsed ? 'rotate-180' : 'rotate-0'}`}>
+                <ChevronUp size={14} />
+              </div>
+              <span className="text-[10px] font-mono tracking-wider">
+                {allPanelsCollapsed ? 'SHOW PANELS' : 'HIDE PANELS'}
+              </span>
+            </div>
+            
+            {/* Subtle border on hover */}
+            <div className="absolute inset-0 rounded-lg border border-[var(--theme-glass-border)]/0 group-hover:border-[var(--theme-glass-border)]/50 transition-colors duration-300"></div>
+          </button>
+        </div>
+
+        {/* Public Mixes Panel */}
+        <div className={`transition-all duration-500 ease-in-out overflow-hidden ${allPanelsCollapsed ? 'max-h-0 opacity-0' : 'max-h-screen opacity-100'} ${!allPanelsCollapsed ? 'mb-1' : ''}`}>
+          {!allPanelsCollapsed && (
+            <PublicMixesPanel
+              publicMixes={publicMixes}
+              publicMixesTotalCount={publicMixesTotalCount}
+              loadingMixes={loadingMixes}
+              exploreCollapsed={exploreCollapsed}
+              mixSortBy={mixSortBy}
+              onSetExploreCollapsed={setExploreCollapsed}
+              onLoadExploreMix={loadExploreMix}
+              onHandleShareMix={handleShareMix}
+              onHandleLikeMix={handleLikeMix}
+              onLoadPublicMixes={loadPublicMixes}
+            />
+          )}
+        </div>
+
+        {/* Mixes Panel */}
+        <div className={`transition-all duration-500 ease-in-out overflow-hidden ${allPanelsCollapsed ? 'max-h-0 opacity-0' : 'max-h-screen opacity-100'} ${!allPanelsCollapsed ? 'mb-1' : ''}`}>
+          {!allPanelsCollapsed && (
+            <MixesPanel
+              user={user}
+              userMixes={userMixes}
+              mixesCollapsed={mixesCollapsed}
+              onSetMixesCollapsed={setMixesCollapsed}
+              onLoadMix={loadMix}
+              onHandleShareMix={handleShareMix}
+              onHandleLikeMix={handleLikeMix}
+              onHandleDeleteMix={handleDeleteMix}
+              onHandleRenameMix={handleRenameMix}
+            />
+          )}
+        </div>
+
+        {/* Preset Panel */}
+        <div className={`transition-all duration-500 ease-in-out overflow-hidden ${allPanelsCollapsed ? 'max-h-0 opacity-0' : 'max-h-screen opacity-100'} ${!allPanelsCollapsed ? 'mb-1' : ''}`}>
+          {!allPanelsCollapsed && (
+            <PresetPanel
+              user={user}
+              userMixes={userMixes}
+              favoritosCollapsed={favoritosCollapsed}
+              onSetFavoritosCollapsed={setFavoritosCollapsed}
+              onLoadPresetToAvailableSlot={loadPresetToAvailableSlot}
+              onHandleRenameMix={handleRenameMix}
+              onLoadRandomMix={loadRandomMix}
+              activePlayers={players.filter(p => p.url || p.fileName).map(p => ({
+                url: p.url,
+                isPlaying: p.isPlaying
+              }))}
+            />
+          )}
+        </div>
+
+        {/* Players Grid - Dynamic columns */}
+        <div className="relative mt-2">
+          {/* Floating Grid Layout Button - Inside container with animations */}
+          <div className="absolute -right-15 top-0 z-10 hidden md:block">
+            <button
+              onClick={() => {
+                const nextLayout = gridLayout === 1 ? 2 : gridLayout === 2 ? 4 : 1
+                setGridLayout(nextLayout)
+              }}
+              className="group relative px-2 py-2 text-xs text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] hover:bg-[var(--theme-glass-hover)] border border-transparent hover:border-[var(--theme-accent)] rounded-lg transition-all duration-300 font-mono cursor-pointer overflow-hidden"
+              title={`Grid: ${gridLayout} col${gridLayout > 1 ? 's' : ''} - Click to cycle`}
+            >
+              {/* Animated background */}
+              <div className="absolute inset-0 bg-gradient-to-r from-[var(--theme-accent)]/0 to-[var(--theme-accent)]/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
+              
+              {/* Icon with rotation animation */}
+              <div className="relative flex items-center justify-center">
+                <div className="transform transition-transform duration-300 group-hover:scale-110">
+                  {gridLayout === 1 ? '◻' : gridLayout === 2 ? '◫' : '▥'}
+                </div>
+              </div>
+              
+              {/* Ripple effect */}
+              <div className="absolute inset-0 rounded-lg bg-[var(--theme-accent)]/20 scale-0 group-active:scale-100 transition-transform duration-150"></div>
+            </button>
+          </div>
+          
+          <div className={`${getGridClasses(gridLayout)} transition-all duration-500 ease-in-out`}>
+            {isInitializing ? (
+              // Show skeleton loaders while initializing
+              Array.from({ length: 4 }).map((_, index) => (
+                <SlotSkeleton key={`skeleton-${index}`} gridLayout={gridLayout} />
+              ))
+            ) : (
+              players.map((player, index) => {
+                const allSlotsOccupied = players.every(p => p.url || p.fileName)
+                return (
+                  <div
+                    key={player.id}
+                    className="transform transition-all duration-500 ease-in-out"
+                    style={{
+                      animationDelay: `${index * 100}ms`,
+                      animation: 'fadeInUp 0.5s ease-out forwards'
+                    }}
+                  >
+                    <MixerSlot
+                      player={player}
+                      hideAllVideos={hideAllVideos}
+                      recentUrls={recentUrls}
+                      showSuggestions={showSuggestions}
+                      onUpdateSlot={updateSlot}
+                      onClearSlot={clearSlot}
+                      onTogglePlay={togglePlay}
+                      onSetVolume={setVolume}
+                      onToggleLoop={toggleLoop}
+                      onSetPlaybackRate={setPlaybackRate}
+                      onSeekTo={seekTo}
+                      onReloadPlayer={reloadPlayer}
+                      onFileUpload={handleFileUpload}
+                      onOpenSlotPresetDialog={handleOpenSlotPresetDialog}
+                      onSetShowSuggestions={setShowSuggestions}
+                      onLoadPresetToSpecificSlot={loadPresetToSpecificSlot}
+                      onPlaylistNext={handlePlaylistNext}
+                      onPlaylistPrevious={handlePlaylistPrevious}
+                      onTogglePlaylistShuffle={togglePlaylistShuffle}
+                      playlistShuffle={playlistShuffle[player.id] || false}
+                      getYouTubeVideoId={getYouTubeVideoId}
+                      audioRefs={audioRefs}
+                      playerRefs={playerRefs}
+                      allSlotsOccupied={allSlotsOccupied}
+                      gridLayout={gridLayout}
+                    />
+                  </div>
+                )
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Center Button - Only show when playing */}
+          <div className="flex justify-center mt-8 mb-10">
+            <button
+              onClick={() => setShowSaveDialog(true)}
+              className="flex items-center gap-2 px-4 py-2 text-white/30 border border-white/20 rounded-sm hover:text-white/90 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer font-mono text-sm"
+            >
+              <div className="text-sm">💾</div>
+              SAVE THE MIX
+            </button>
+          </div>
+        
+
+        {/* Footer */}
+        <footer className="pt-6 border-t border-theme">
+          <div className="mb-4">
+          <div className="text-center space-y-4">
+            <div className="text-sm text-theme">VISANT LABS®</div>
+              <div className="text-xs text-theme-secondary mt-2">
+                YouTube Mixer - Experimental tool created by <span className="text-accent"><a href="/jaques-profile" target="_blank" rel="noopener noreferrer">Pedro Jaques</a></span>
+              </div>
+              <div className="text-xs text-theme-secondary max-w-md mx-auto leading-relaxed">
+                Part of Visant Labs - Brazilian independent studio exploring interactive design, 
+                creative technology and digital experiences
+              </div>
+            </div>
+
+            <div className="flex justify-center items-center mt-4 gap-6 text-xs">
+              <Link 
+                href="/" 
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 text-theme-secondary hover:text-accent transition-colors font-mono cursor-pointer"
+                title="Home (New Tab)"
+              >
+                <Home size={14} />
+                STUDIO
+              </Link>
+              <Link 
+                href="/donate" 
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Donate (New Tab)"
+              >
+                <TextButton
+                  onClick={() => {}}
+                  icon={<Coffee size={14} />}
+                  variant="primary"
+                  size="medium"
+                  className="hover:bg-transparent hover:border-transparent hover:text-accent"
+                >
+                DONATE
+                </TextButton>
+              </Link>
+              <Link 
+                href="/jaques-profile" 
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2 text-theme-secondary hover:text-accent transition-colors font-mono cursor-pointer"
+                title="Creator Profile (New Tab)"
+              >
+                <UserCheck size={14} />
+                CREATOR
+              </Link>
+            </div>
+
+            <div className="text-center pt-4">
+              <div className="text-[10px] text-theme-secondary/60 font-mono">
+                © 2025 VISANT LABS • EXPERIMENTAL TOOLS
+              </div>
+            </div>
+          
+          </div>
+        </footer>
+
+
+        {/* Dialogs */}
+        <SaveMixDialog
+          isOpen={showSaveDialog}
+          newMixName={newMixName}
+          newMixDescription={newMixDescription}
+          isPublicMix={isPublicMix}
+          loadingMixes={loadingMixes}
+          onSetNewMixName={setNewMixName}
+          onSetNewMixDescription={setNewMixDescription}
+          onSetIsPublicMix={setIsPublicMix}
+          onHandleSaveMix={handleSaveMix}
+          onClose={() => {
+            setShowSaveDialog(false)
+            setNewMixName('')
+            setNewMixDescription('')
+          }}
+        />
+
+        <AuthDialog
+          isOpen={showAuthDialog}
+          onHandleLogin={handleLogin}
+          onClose={() => setShowAuthDialog(false)}
+        />
+
+        <SlotPresetDialog
+          isOpen={!!showSlotPresetDialog}
+          player={showSlotPresetDialog?.player || null}
+          slotPresetName={slotPresetName}
+          loadingMixes={loadingMixes}
+          onSetSlotPresetName={setSlotPresetName}
+          onHandleSaveSlotPreset={handleSaveSlotPreset}
+          onClose={() => {
+            setShowSlotPresetDialog(null)
+            setSlotPresetName('')
+          }}
+        />
+
+        {/* Toast Notifications */}
+        <ToastNotification
+          toasts={toasts}
+          onRemoveToast={removeToast}
+        />
+
+        {/* Changelog Dialog */}
+        <ChangelogDialog
+          isOpen={showChangelogDialog}
+          onClose={() => setShowChangelogDialog(false)}
+        />
+
+        {/* Confirm Dialog */}
+        {showConfirmDialog && (
+          <ConfirmDialog
+            isOpen={!!showConfirmDialog}
+            title={showConfirmDialog.title}
+            message={showConfirmDialog.message}
+            variant={showConfirmDialog.variant || 'danger'}
+            confirmText="Delete"
+            cancelText="Cancel"
+            onConfirm={showConfirmDialog.onConfirm}
+            onCancel={() => setShowConfirmDialog(null)}
+          />
+        )}
+
+
+        {/* Keyboard Help Dialog */}
+        {showKeyboardHelp && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
+            <div className="relative w-full max-w-md glass-theme rounded-lg shadow-2xl p-6">
+              <div className="flex items-center justify-between mb-4">
+                <h2 className="text-lg font-mono font-bold text-theme">Keyboard Shortcuts</h2>
+                <button
+                  onClick={() => setShowKeyboardHelp(false)}
+                  className="text-theme-secondary hover:text-theme transition-colors p-1"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+              
+              <div className="space-y-3 text-sm">
+                <div className="flex items-center justify-between">
+                  <span className="text-theme">Play/Pause</span>
+                  <kbd className="px-2 py-1 glass-theme border-theme rounded text-xs font-mono">Space</kbd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-theme">Toggle Videos</span>
+                  <kbd className="px-2 py-1 glass-theme border-theme rounded text-xs font-mono">Ctrl+H</kbd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-theme">Clear All</span>
+                  <kbd className="px-2 py-1 glass-theme border-theme rounded text-xs font-mono">Ctrl+C</kbd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-theme">Save Mix</span>
+                  <kbd className="px-2 py-1 glass-theme border-theme rounded text-xs font-mono">Ctrl+S</kbd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-theme">Close Dialogs</span>
+                  <kbd className="px-2 py-1 glass-theme border-theme rounded text-xs font-mono">Esc</kbd>
+                </div>
+              </div>
+              
+              <div className="mt-4 pt-4 border-t border-theme">
+                <p className="text-xs text-theme-secondary text-center">
+                  Press <kbd className="px-1 py-0.5 glass-theme border-theme rounded text-[10px] font-mono">F1</kbd> to toggle this help
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+      </div>
+
+      {/* Master Controls Bar - Always visible */}
+      <MasterControlsBar
+        isGlobalPlaying={isGlobalPlaying}
+        onToggleGlobalPlay={toggleGlobalPlayWithFade}
+        hideAllVideos={hideAllVideos}
+        onToggleAllVideosVisibility={() => setHideAllVideos(prev => !prev)}
+        globalVolume={globalVolume}
+        onGlobalVolumeChange={setGlobalVolume}
+        onClearAllSlots={clearAllSlots}
+        onToggleVinyl={toggleVinyl}
+        currentMixName={currentMixName}
+        onLikeMix={currentMixId ? handleLikeCurrentMix : undefined}
+        onPlaylistNext={handlePlaylistNext}
+        onPlaylistPrevious={handlePlaylistPrevious}
+        onTogglePlaylistShuffle={togglePlaylistShuffle}
+        playlistShuffle={playlistShuffle}
+        players={players}
+        isMixLiked={isCurrentMixLiked}
+        hideAllPanels={hideAllPanels}
+        onToggleAllPanels={() => setHideAllPanels(prev => !prev)}
+        isControlsVisible={isControlsVisible}
+        onToggleControlsVisibility={() => setIsControlsVisible(prev => !prev)}
+      />
+
+      {/* Fixed Background Video Toggle Button - Bottom Right */}
+      <button
+        onClick={() => setBackgroundVideoEnabled(prev => !prev)}
+        className={`fixed bottom-4 right-4 z-50 p-3 rounded-full glass-theme border-theme transition-all duration-300 hover:scale-110 ${
+          backgroundVideoEnabled 
+            ? 'bg-[var(--theme-accent)]/20 border-[var(--theme-accent)]/40 text-[var(--theme-accent)] shadow-lg shadow-[var(--theme-accent)]/20' 
+            : 'opacity-40 hover:opacity-70 text-[var(--theme-text-secondary)]'
+        }`}
+        title={backgroundVideoEnabled ? 'Disable Background Video' : 'Enable Background Video'}
+      >
+        <VideoOff size={20} />
+      </button>
+    </div>
+  )
+}
+
