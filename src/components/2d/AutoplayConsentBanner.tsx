@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react'
 import { X, Play, Volume2 } from 'lucide-react'
 import { TextButton } from '@/components/shared'
+import Tooltip from './Tooltip'
 
 interface AutoplayConsentBannerProps {
   onAccept: () => void
@@ -64,13 +65,14 @@ export default function AutoplayConsentBanner({ onAccept, onDismiss }: AutoplayC
               ENTENDI
             </TextButton>
             
-            <button
-              onClick={handleDismiss}
-              className="text-theme-secondary hover:text-theme transition-colors p-1"
-              title="Fechar"
-            >
-              <X size={16} />
-            </button>
+            <Tooltip content="Fechar">
+              <button
+                onClick={handleDismiss}
+                className="text-theme-secondary hover:text-theme transition-colors p-1"
+              >
+                <X size={16} />
+              </button>
+            </Tooltip>
           </div>
         </div>
       </div>

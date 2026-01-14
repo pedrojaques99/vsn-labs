@@ -1,7 +1,9 @@
 'use client'
 
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { Settings } from 'lucide-react'
+import { Settings, Upload, ImageIcon, X, Download } from 'lucide-react'
+import Tooltip from './Tooltip'
+import { useCanvasExport } from '@/hooks'
 
 const DEFAULT_ASCII_CHARS = '!@#$%^&*()XO|ALWA'
 
@@ -45,6 +47,9 @@ export function WaveAsciiVortex() {
   const [zoom, setZoom] = useState(1.0)
   const [cursorRadius, setCursorRadius] = useState(200) // Novo controle para raio do cursor
   const [asciiChars, setAsciiChars] = useState(DEFAULT_ASCII_CHARS) // Caracteres ASCII personalizáveis
+
+  // Export functionality
+  const { exportCanvasAsPNG } = useCanvasExport()
 
   // Função para processar imagem e criar máscara
   const processImage = useCallback((file: File) => {
@@ -223,7 +228,21 @@ export function WaveAsciiVortex() {
     }
 
     const handleWheel = (e: WheelEvent) => {
+      // Check if cursor is over control panel
+      const controlPanel = document.querySelector('.control-panel')
+      if (controlPanel) {
+        const rect = controlPanel.getBoundingClientRect()
+        const isOverPanel = e.clientX >= rect.left && e.clientX <= rect.right && 
+                           e.clientY >= rect.top && e.clientY <= rect.bottom
+        if (isOverPanel) {
+          return // Don't handle zoom if over control panel
+        }
+      }
+      
+      // Prevent vertical page scroll
       e.preventDefault()
+      
+      // Handle zoom with scroll
       const delta = e.deltaY > 0 ? 0.9 : 1.1
       setZoom(prevZoom => {
         const newZoom = prevZoom * delta
@@ -255,8 +274,12 @@ export function WaveAsciiVortex() {
 
   // Função para calcular posição com efeito vórtice
   const calculatePointPosition = useCallback((point: WavePoint) => {
-    const dx = point.originalX - mousePos.x
-    const dy = point.originalY - mousePos.y
+    // Ajustar posição do mouse para compensar offset da página
+    const adjustedMouseX = mousePos.x
+    const adjustedMouseY = mousePos.y - 80 // Compensar padding-top do body
+    
+    const dx = point.originalX - adjustedMouseX
+    const dy = point.originalY - adjustedMouseY
     const distance = Math.sqrt(dx * dx + dy * dy)
     
     let newX = point.originalX
@@ -348,26 +371,30 @@ export function WaveAsciiVortex() {
       ctx.restore()
     })
 
-    // Renderizar cursor (buraco negro)
+    // Renderizar cursor (buraco negro) - ajustado para posição correta
     ctx.save()
     ctx.fillStyle = '#000000'
     ctx.strokeStyle = '#ffffff'
     ctx.lineWidth = 2
     
+    // Ajustar posição do cursor para compensar offset da página
+    const adjustedX = mousePos.x
+    const adjustedY = mousePos.y - 80 // Compensar padding-top do body
+    
     // Círculo externo
     ctx.beginPath()
-    ctx.arc(mousePos.x, mousePos.y, 8, 0, Math.PI * 2)
+    ctx.arc(adjustedX, adjustedY, 8, 0, Math.PI * 2)
     ctx.fill()
     
     // Anel interno
     ctx.beginPath()
-    ctx.arc(mousePos.x, mousePos.y, 4, 0, Math.PI * 2)
+    ctx.arc(adjustedX, adjustedY, 4, 0, Math.PI * 2)
     ctx.stroke()
     
     // Ponto central
     ctx.fillStyle = '#ffffff'
     ctx.beginPath()
-    ctx.arc(mousePos.x, mousePos.y, 1, 0, Math.PI * 2)
+    ctx.arc(adjustedX, adjustedY, 1, 0, Math.PI * 2)
     ctx.fill()
     
     // Visualizar área de influência do cursor (raio)
@@ -375,7 +402,7 @@ export function WaveAsciiVortex() {
     ctx.lineWidth = 1
     ctx.setLineDash([5, 5])
     ctx.beginPath()
-    ctx.arc(mousePos.x, mousePos.y, cursorRadius, 0, Math.PI * 2)
+    ctx.arc(adjustedX, adjustedY, cursorRadius, 0, Math.PI * 2)
     ctx.stroke()
     ctx.setLineDash([])
     
@@ -420,13 +447,27 @@ export function WaveAsciiVortex() {
     }, 0)
   }
 
+  // Função para exportar canvas como PNG
+  const handleExportPNG = useCallback(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    const timestamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-')
+    const filename = `ascii-vortex-${timestamp}.png`
+
+    exportCanvasAsPNG(canvas, {
+      filename,
+      backgroundColor: '#000000'
+    })
+  }, [exportCanvasAsPNG])
+
   return (
     <div className="relative w-full h-screen bg-black overflow-hidden">
       {/* Canvas principal */}
       <canvas
         ref={canvasRef}
-        className="absolute inset-0 cursor-none"
-        style={{ width: '100%', height: '100%' }}
+        className="absolute inset-0"
+        style={{ width: '100%', height: '100%', cursor: 'none' }}
       />
       
       {/* Canvas oculto para processar imagem */}
@@ -435,8 +476,7 @@ export function WaveAsciiVortex() {
         className="hidden"
       />
       
-      {/* Controles de upload - respeitando margem do navbar (pt-20 = 80px) */}
-      <div className="absolute top-20 left-4 z-20 space-y-2">
+      {/* Hidden file input */}
         <input
           ref={fileInputRef}
           type="file"
@@ -448,41 +488,82 @@ export function WaveAsciiVortex() {
           className="hidden"
         />
         
+      {/* Central Upload Button - Only shown when no image is uploaded */}
+      {!hasImage && (
+        <div className="absolute inset-0 flex items-center justify-center z-20 pointer-events-auto">
+          <div className="text-center">
+            <Tooltip content={isLoading ? 'Processing image...' : 'Upload an image to create ASCII art'}>
         <button
           onClick={() => fileInputRef.current?.click()}
-          className="px-4 py-2 bg-white/10 hover:bg-white/20 text-white border border-white/30 rounded-md transition-all duration-200 hover:scale-105"
-        >
-          {isLoading ? 'Processando...' : hasImage ? 'Trocar Imagem' : 'Upload Imagem'}
+                className="glass-button px-8 py-4 text-lg font-mono transition-all duration-300 hover:scale-110 cursor-pointer flex items-center gap-3"
+              >
+                {isLoading ? (
+                  <>
+                    <div className="animate-spin w-5 h-5 border-2 border-white/30 border-t-white rounded-full" />
+                    Processing...
+                  </>
+                ) : (
+                  <>
+                    <Upload size={24} />
+                    Upload Image
+                  </>
+                )}
         </button>
-        
-        {hasImage && (
-          <button
-            onClick={resetToDefault}
-            className="px-4 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 rounded-md transition-all duration-200 hover:scale-105"
-          >
-            Reset
-          </button>
-        )}
-        
-        {/* Botão para mostrar/ocultar controles */}
-        <button
-          onClick={() => setShowControls(!showControls)}
-          className="px-4 py-2 bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/30 rounded-md transition-all duration-200 hover:scale-105"
-          title={showControls ? 'Ocultar Controles' : 'Mostrar Controles'}
-        >
-          <Settings size={20} />
-        </button>
-      </div>
+            </Tooltip>
+            <p className="text-white/40 text-sm font-mono mt-4 max-w-md">
+              Upload an image to create ASCII characters only within the image mask
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Corner Controls - Only shown when image is uploaded */}
+      {hasImage && (
+        <div className="absolute top-20 left-4 z-20 space-y-2 pointer-events-auto">
+          <Tooltip content="Change image">
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="glass-button p-3 text-blue-300 border-blue-500/30 hover:border-blue-500/50 transition-all duration-200 hover:scale-105 cursor-pointer"
+            >
+              <ImageIcon size={20} />
+            </button>
+          </Tooltip>
+        </div>
+      )}
+
+      {/* Control Panel Toggle Button - Right side, only when panel is closed */}
+      {hasImage && !showControls && (
+        <div className="absolute top-20 right-4 z-20 pointer-events-auto">
+          <Tooltip content="Show Controls">
+            <button
+              onClick={() => setShowControls(true)}
+              className="glass-button p-3 text-white/60 border-white/30 hover:border-white/50 transition-all duration-200 hover:scale-105 cursor-pointer"
+            >
+              <Settings size={20} />
+            </button>
+          </Tooltip>
+        </div>
+      )}
       
       {/* Console de Controle - respeitando margem do navbar */}
       {showControls && (
-        <div className="absolute top-20 right-4 z-20 bg-black/80 backdrop-blur-sm border border-white/20 rounded-lg p-4 min-w-80">
-          <h3 className="text-white font-bold mb-4 text-lg">🎛️ Console de Controle</h3>
+        <div className="control-panel glass-panel absolute top-20 right-4 z-20 p-4 min-w-80 max-w-96 max-h-[calc(100vh-120px)] pointer-events-auto overflow-y-auto">
+          <div className="flex items-center justify-between mb-4 sticky top-0 bg-black/80 backdrop-blur-sm -m-4 p-4 border-b border-white/20">
+            <h3 className="text-white font-bold text-lg font-mono">🎛️ Console de Controle</h3>
+            <Tooltip content="Close Controls">
+              <button
+                onClick={() => setShowControls(false)}
+                className="glass-button p-2 text-white/60 border-white/30 hover:border-white/50 transition-all duration-200 hover:scale-105 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </Tooltip>
+          </div>
           
           <div className="space-y-4">
             {/* Tamanho dos caracteres */}
             <div>
-              <label className="block text-white/80 text-sm mb-2">
+              <label className="block text-white/80 text-sm mb-2 font-mono">
                 Tamanho dos Caracteres: {charSize}px
               </label>
               <input
@@ -491,13 +572,33 @@ export function WaveAsciiVortex() {
                 max="32"
                 value={charSize}
                 onChange={(e) => setCharSize(Number(e.target.value))}
-                className="w-full h-2 bg-white/20 rounded-lg appearance-none cursor-pointer slider"
+                onWheel={(e) => e.stopPropagation()}
+                className="bg-black/60 border border-white/30 appearance-none focus:outline-none transition-all duration-300 ease-out h-1.5 w-full cursor-pointer
+                  [&::-webkit-slider-thumb]:appearance-none
+                  [&::-webkit-slider-thumb]:w-1
+                  [&::-webkit-slider-thumb]:h-4
+                  [&::-webkit-slider-thumb]:bg-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:border
+                  [&::-webkit-slider-thumb]:border-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:cursor-pointer
+                  [&::-webkit-slider-thumb]:transition-all
+                  [&::-webkit-slider-thumb]:duration-200
+                  [&::-webkit-slider-thumb]:hover:w-2
+                  [&::-webkit-slider-thumb]:hover:h-5
+                  [&::-moz-range-thumb]:w-3
+                  [&::-moz-range-thumb]:h-4
+                  [&::-moz-range-thumb]:bg-[var(--theme-accent)]
+                  [&::-moz-range-thumb]:border-none
+                  [&::-moz-range-thumb]:cursor-pointer"
+                style={{
+                  background: `linear-gradient(to right, var(--theme-accent) 0%, var(--theme-accent) ${((charSize - 8) / (32 - 8)) * 100}%, var(--theme-glass-bg) ${((charSize - 8) / (32 - 8)) * 100}%, var(--theme-glass-bg) 100%)`
+                }}
               />
             </div>
             
             {/* Escala do shape */}
             <div>
-              <label className="block text-white/80 text-sm mb-2">
+              <label className="block text-white/80 text-sm mb-2 font-mono">
                 Tamanho do Shape: {(shapeScale * 100).toFixed(0)}%
               </label>
               <input
@@ -507,13 +608,33 @@ export function WaveAsciiVortex() {
                 step="0.1"
                 value={shapeScale}
                 onChange={(e) => setShapeScale(Number(e.target.value))}
-                className="w-full h-2 bg-white/20 rounded-lg appearance-none cursor-pointer slider"
+                onWheel={(e) => e.stopPropagation()}
+                className="bg-black/60 border border-white/30 appearance-none focus:outline-none transition-all duration-300 ease-out h-1.5 w-full cursor-pointer
+                  [&::-webkit-slider-thumb]:appearance-none
+                  [&::-webkit-slider-thumb]:w-1
+                  [&::-webkit-slider-thumb]:h-4
+                  [&::-webkit-slider-thumb]:bg-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:border
+                  [&::-webkit-slider-thumb]:border-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:cursor-pointer
+                  [&::-webkit-slider-thumb]:transition-all
+                  [&::-webkit-slider-thumb]:duration-200
+                  [&::-webkit-slider-thumb]:hover:w-2
+                  [&::-webkit-slider-thumb]:hover:h-5
+                  [&::-moz-range-thumb]:w-3
+                  [&::-moz-range-thumb]:h-4
+                  [&::-moz-range-thumb]:bg-[var(--theme-accent)]
+                  [&::-moz-range-thumb]:border-none
+                  [&::-moz-range-thumb]:cursor-pointer"
+                style={{
+                  background: `linear-gradient(to right, var(--theme-accent) 0%, var(--theme-accent) ${((shapeScale - 0.1) / (3.0 - 0.1)) * 100}%, var(--theme-glass-bg) ${((shapeScale - 0.1) / (3.0 - 0.1)) * 100}%, var(--theme-glass-bg) 100%)`
+                }}
               />
             </div>
             
             {/* Espaçamento dos caracteres */}
             <div>
-              <label className="block text-white/80 text-sm mb-2">
+              <label className="block text-white/80 text-sm mb-2 font-mono">
                 Espaçamento: {charSpacing}px
               </label>
               <input
@@ -522,16 +643,36 @@ export function WaveAsciiVortex() {
                 max="30"
                 value={charSpacing}
                 onChange={(e) => setCharSpacing(Number(e.target.value))}
-                className="w-full h-2 bg-white/20 rounded-lg appearance-none cursor-pointer slider"
+                onWheel={(e) => e.stopPropagation()}
+                className="bg-black/60 border border-white/30 appearance-none focus:outline-none transition-all duration-300 ease-out h-1.5 w-full cursor-pointer
+                  [&::-webkit-slider-thumb]:appearance-none
+                  [&::-webkit-slider-thumb]:w-1
+                  [&::-webkit-slider-thumb]:h-4
+                  [&::-webkit-slider-thumb]:bg-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:border
+                  [&::-webkit-slider-thumb]:border-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:cursor-pointer
+                  [&::-webkit-slider-thumb]:transition-all
+                  [&::-webkit-slider-thumb]:duration-200
+                  [&::-webkit-slider-thumb]:hover:w-2
+                  [&::-webkit-slider-thumb]:hover:h-5
+                  [&::-moz-range-thumb]:w-3
+                  [&::-moz-range-thumb]:h-4
+                  [&::-moz-range-thumb]:bg-[var(--theme-accent)]
+                  [&::-moz-range-thumb]:border-none
+                  [&::-moz-range-thumb]:cursor-pointer"
+                style={{
+                  background: `linear-gradient(to right, var(--theme-accent) 0%, var(--theme-accent) ${((charSpacing - 1) / (30 - 1)) * 100}%, var(--theme-glass-bg) ${((charSpacing - 1) / (30 - 1)) * 100}%, var(--theme-glass-bg) 100%)`
+                }}
               />
-              <div className="text-xs text-white/60 mt-1">
+              <div className="text-xs text-white/60 mt-1 font-mono">
                 Menor = mais denso, Maior = mais espaçado
               </div>
             </div>
             
             {/* Intensidade do vórtice */}
             <div>
-              <label className="block text-white/80 text-sm mb-2">
+              <label className="block text-white/80 text-sm mb-2 font-mono">
                 Intensidade do Vórtice: {(vortexIntensity * 100).toFixed(0)}%
               </label>
               <input
@@ -541,13 +682,33 @@ export function WaveAsciiVortex() {
                 step="0.1"
                 value={vortexIntensity}
                 onChange={(e) => setVortexIntensity(Number(e.target.value))}
-                className="w-full h-2 bg-white/20 rounded-lg appearance-none cursor-pointer slider"
+                onWheel={(e) => e.stopPropagation()}
+                className="bg-black/60 border border-white/30 appearance-none focus:outline-none transition-all duration-300 ease-out h-1.5 w-full cursor-pointer
+                  [&::-webkit-slider-thumb]:appearance-none
+                  [&::-webkit-slider-thumb]:w-1
+                  [&::-webkit-slider-thumb]:h-4
+                  [&::-webkit-slider-thumb]:bg-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:border
+                  [&::-webkit-slider-thumb]:border-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:cursor-pointer
+                  [&::-webkit-slider-thumb]:transition-all
+                  [&::-webkit-slider-thumb]:duration-200
+                  [&::-webkit-slider-thumb]:hover:w-2
+                  [&::-webkit-slider-thumb]:hover:h-5
+                  [&::-moz-range-thumb]:w-3
+                  [&::-moz-range-thumb]:h-4
+                  [&::-moz-range-thumb]:bg-[var(--theme-accent)]
+                  [&::-moz-range-thumb]:border-none
+                  [&::-moz-range-thumb]:cursor-pointer"
+                style={{
+                  background: `linear-gradient(to right, var(--theme-accent) 0%, var(--theme-accent) ${((vortexIntensity - 0.1) / (2.0 - 0.1)) * 100}%, var(--theme-glass-bg) ${((vortexIntensity - 0.1) / (2.0 - 0.1)) * 100}%, var(--theme-glass-bg) 100%)`
+                }}
               />
             </div>
             
-            {/* Raio do cursor - NOVO CONTROLE */}
+            {/* Raio do cursor */}
             <div>
-              <label className="block text-white/80 text-sm mb-2">
+              <label className="block text-white/80 text-sm mb-2 font-mono">
                 Raio do Cursor: {cursorRadius}px
               </label>
               <input
@@ -557,9 +718,29 @@ export function WaveAsciiVortex() {
                 step="10"
                 value={cursorRadius}
                 onChange={(e) => setCursorRadius(Number(e.target.value))}
-                className="w-full h-2 bg-white/20 rounded-lg appearance-none cursor-pointer slider"
+                onWheel={(e) => e.stopPropagation()}
+                className="bg-black/60 border border-white/30 appearance-none focus:outline-none transition-all duration-300 ease-out h-1.5 w-full cursor-pointer
+                  [&::-webkit-slider-thumb]:appearance-none
+                  [&::-webkit-slider-thumb]:w-1
+                  [&::-webkit-slider-thumb]:h-4
+                  [&::-webkit-slider-thumb]:bg-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:border
+                  [&::-webkit-slider-thumb]:border-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:cursor-pointer
+                  [&::-webkit-slider-thumb]:transition-all
+                  [&::-webkit-slider-thumb]:duration-200
+                  [&::-webkit-slider-thumb]:hover:w-2
+                  [&::-webkit-slider-thumb]:hover:h-5
+                  [&::-moz-range-thumb]:w-3
+                  [&::-moz-range-thumb]:h-4
+                  [&::-moz-range-thumb]:bg-[var(--theme-accent)]
+                  [&::-moz-range-thumb]:border-none
+                  [&::-moz-range-thumb]:cursor-pointer"
+                style={{
+                  background: `linear-gradient(to right, var(--theme-accent) 0%, var(--theme-accent) ${((cursorRadius - 50) / (500 - 50)) * 100}%, var(--theme-glass-bg) ${((cursorRadius - 50) / (500 - 50)) * 100}%, var(--theme-glass-bg) 100%)`
+                }}
               />
-              <div className="text-xs text-white/60 mt-1">
+              <div className="text-xs text-white/60 mt-1 font-mono">
                 Controla o diâmetro da área interativa do cursor
               </div>
             </div>
@@ -567,15 +748,15 @@ export function WaveAsciiVortex() {
             {/* Controle de opacidade */}
             <div>
               <div className="flex items-center justify-between mb-2">
-                <label className="block text-white/80 text-sm">
+                <label className="block text-white/80 text-sm font-mono">
                   Opacidade dos Caracteres
                 </label>
                 <button
                   onClick={() => setShowOpacity(!showOpacity)}
-                  className={`px-2 py-1 text-xs rounded transition-all duration-200 ${
+                  className={`glass-button px-2 py-1 text-xs transition-all duration-200 cursor-pointer ${
                     showOpacity 
-                      ? 'bg-green-500/30 text-green-300 border border-green-500/50' 
-                      : 'bg-gray-500/30 text-gray-300 border border-gray-500/50'
+                      ? 'text-green-300 border-green-500/50' 
+                      : 'text-gray-300 border-gray-500/50'
                   }`}
                 >
                   {showOpacity ? 'ON' : 'OFF'}
@@ -583,7 +764,7 @@ export function WaveAsciiVortex() {
               </div>
               {showOpacity && (
                 <>
-                  <label className="block text-white/80 text-xs mb-2">
+                  <label className="block text-white/80 text-xs mb-2 font-mono">
                     Valor: {(charOpacity * 100).toFixed(0)}%
                   </label>
                   <input
@@ -593,7 +774,27 @@ export function WaveAsciiVortex() {
                     step="0.1"
                     value={charOpacity}
                     onChange={(e) => setCharOpacity(Number(e.target.value))}
-                    className="w-full h-2 bg-white/20 rounded-lg appearance-none cursor-pointer slider"
+                    onWheel={(e) => e.stopPropagation()}
+                    className="bg-black/60 border border-white/30 appearance-none focus:outline-none transition-all duration-300 ease-out h-1.5 w-full cursor-pointer
+                      [&::-webkit-slider-thumb]:appearance-none
+                      [&::-webkit-slider-thumb]:w-1
+                      [&::-webkit-slider-thumb]:h-4
+                      [&::-webkit-slider-thumb]:bg-[var(--theme-accent)]
+                      [&::-webkit-slider-thumb]:border
+                      [&::-webkit-slider-thumb]:border-[var(--theme-accent)]
+                      [&::-webkit-slider-thumb]:cursor-pointer
+                      [&::-webkit-slider-thumb]:transition-all
+                      [&::-webkit-slider-thumb]:duration-200
+                      [&::-webkit-slider-thumb]:hover:w-2
+                      [&::-webkit-slider-thumb]:hover:h-5
+                      [&::-moz-range-thumb]:w-3
+                      [&::-moz-range-thumb]:h-4
+                      [&::-moz-range-thumb]:bg-[var(--theme-accent)]
+                      [&::-moz-range-thumb]:border-none
+                      [&::-moz-range-thumb]:cursor-pointer"
+                    style={{
+                      background: `linear-gradient(to right, var(--theme-accent) 0%, var(--theme-accent) ${((charOpacity - 0.1) / (1.0 - 0.1)) * 100}%, var(--theme-glass-bg) ${((charOpacity - 0.1) / (1.0 - 0.1)) * 100}%, var(--theme-glass-bg) 100%)`
+                    }}
                   />
                 </>
               )}
@@ -601,7 +802,7 @@ export function WaveAsciiVortex() {
             
             {/* Controle de zoom */}
             <div>
-              <label className="block text-white/80 text-sm mb-2">
+              <label className="block text-white/80 text-sm mb-2 font-mono">
                 Zoom: {(zoom * 100).toFixed(0)}%
               </label>
               <input
@@ -611,16 +812,36 @@ export function WaveAsciiVortex() {
                 step="0.1"
                 value={zoom}
                 onChange={(e) => setZoom(Number(e.target.value))}
-                className="w-full h-2 bg-white/20 rounded-lg appearance-none cursor-pointer slider"
+                onWheel={(e) => e.stopPropagation()}
+                className="bg-black/60 border border-white/30 appearance-none focus:outline-none transition-all duration-300 ease-out h-1.5 w-full cursor-pointer
+                  [&::-webkit-slider-thumb]:appearance-none
+                  [&::-webkit-slider-thumb]:w-1
+                  [&::-webkit-slider-thumb]:h-4
+                  [&::-webkit-slider-thumb]:bg-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:border
+                  [&::-webkit-slider-thumb]:border-[var(--theme-accent)]
+                  [&::-webkit-slider-thumb]:cursor-pointer
+                  [&::-webkit-slider-thumb]:transition-all
+                  [&::-webkit-slider-thumb]:duration-200
+                  [&::-webkit-slider-thumb]:hover:w-2
+                  [&::-webkit-slider-thumb]:hover:h-5
+                  [&::-moz-range-thumb]:w-3
+                  [&::-moz-range-thumb]:h-4
+                  [&::-moz-range-thumb]:bg-[var(--theme-accent)]
+                  [&::-moz-range-thumb]:border-none
+                  [&::-moz-range-thumb]:cursor-pointer"
+                style={{
+                  background: `linear-gradient(to right, var(--theme-accent) 0%, var(--theme-accent) ${((zoom - 0.1) / (5.0 - 0.1)) * 100}%, var(--theme-glass-bg) ${((zoom - 0.1) / (5.0 - 0.1)) * 100}%, var(--theme-glass-bg) 100%)`
+                }}
               />
-              <div className="text-xs text-white/60 mt-1">
-                Scroll do mouse também controla o zoom
+              <div className="text-xs text-white/60 mt-1 font-mono">
+                Scroll do mouse controla o zoom
               </div>
             </div>
             
             {/* Controle de caracteres ASCII */}
             <div>
-              <label className="block text-white/80 text-sm mb-2">
+              <label className="block text-white/80 text-sm mb-2 font-mono">
                 Caracteres ASCII Personalizados
               </label>
               <input
@@ -635,58 +856,58 @@ export function WaveAsciiVortex() {
                   }
                 }}
                 placeholder="Digite seus caracteres..."
-                className="w-full px-3 py-2 bg-white/10 border border-white/30 rounded-md text-white text-sm font-mono focus:border-white/50 focus:outline-none transition-colors"
+                className="glass-input w-full text-sm font-mono"
               />
-              <div className="text-xs text-white/60 mt-1">
+              <div className="text-xs text-white/60 mt-1 font-mono">
                 Total: {asciiChars.length} caracteres únicos
               </div>
             </div>
             
             {/* Presets de caracteres ASCII */}
             <div className="pt-2 border-t border-white/20">
-              <label className="block text-white/80 text-sm mb-2">
+              <label className="block text-white/80 text-sm mb-2 font-mono">
                 Presets de Caracteres
               </label>
               <div className="grid grid-cols-2 gap-2 mb-3">
                 <button
                   onClick={() => setAsciiChars('!@#$%^&*()XO|ALWA')}
-                  className="px-3 py-1 bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/30 rounded text-xs transition-all duration-200"
+                  className="glass-button px-3 py-1 text-xs transition-all duration-200 text-blue-300 border-blue-500/30 hover:border-blue-500/50 cursor-pointer"
                 >
                   Padrão
                 </button>
                 <button
                   onClick={() => setAsciiChars('01')}
-                  className="px-3 py-1 bg-green-500/20 hover:bg-green-500/30 text-green-300 border border-green-500/30 rounded text-xs transition-all duration-200"
+                  className="glass-button px-3 py-1 text-xs transition-all duration-200 text-green-300 border-green-500/30 hover:border-green-500/50 cursor-pointer"
                 >
                   Binário
                 </button>
                 <button
                   onClick={() => setAsciiChars('.:-=+*#%@')}
-                  className="px-3 py-1 bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/30 rounded text-xs transition-all duration-200"
+                  className="glass-button px-3 py-1 text-xs transition-all duration-200 text-purple-300 border-purple-500/30 hover:border-purple-500/50 cursor-pointer"
                 >
                   Densidade
                 </button>
                 <button
                   onClick={() => setAsciiChars('MATRIX')}
-                  className="px-3 py-1 bg-red-500/20 hover:bg-red-500/30 text-red-300 border border-red-500/30 rounded text-xs transition-all duration-200"
+                  className="glass-button px-3 py-1 text-xs transition-all duration-200 text-red-300 border-red-500/30 hover:border-red-500/50 cursor-pointer"
                 >
                   Matrix
                 </button>
                 <button
                   onClick={() => setAsciiChars('░▒▓█')}
-                  className="px-3 py-1 bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-300 border border-yellow-500/30 rounded text-xs transition-all duration-200"
+                  className="glass-button px-3 py-1 text-xs transition-all duration-200 text-yellow-300 border-yellow-500/30 hover:border-yellow-500/50 cursor-pointer"
                 >
                   Blocos
                 </button>
                 <button
                   onClick={() => setAsciiChars('ABCDEFGHIJKLMNOPQRSTUVWXYZ')}
-                  className="px-3 py-1 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 rounded text-xs transition-all duration-200"
+                  className="glass-button px-3 py-1 text-xs transition-all duration-200 text-cyan-300 border-cyan-500/30 hover:border-cyan-500/50 cursor-pointer"
                 >
                   Alfabeto
                 </button>
               </div>
               
-              <label className="block text-white/80 text-sm mb-2">
+              <label className="block text-white/80 text-sm mb-2 font-mono">
                 Presets Visuais
               </label>
               <div className="grid grid-cols-2 gap-2">
@@ -701,7 +922,7 @@ export function WaveAsciiVortex() {
                     setZoom(1.0)
                     setCursorRadius(150)
                   }}
-                  className="px-3 py-1 bg-green-500/20 hover:bg-green-500/30 text-green-300 border border-green-500/30 rounded text-xs transition-all duration-200"
+                  className="glass-button px-3 py-1 text-xs transition-all duration-200 text-green-300 border-green-500/30 hover:border-green-500/50 cursor-pointer"
                 >
                   Fino
                 </button>
@@ -716,7 +937,7 @@ export function WaveAsciiVortex() {
                     setZoom(1.2)
                     setCursorRadius(300)
                   }}
-                  className="px-3 py-1 bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/30 rounded text-xs transition-all duration-200"
+                  className="glass-button px-3 py-1 text-xs transition-all duration-200 text-purple-300 border-purple-500/30 hover:border-purple-500/50 cursor-pointer"
                 >
                   Grosso
                 </button>
@@ -725,13 +946,18 @@ export function WaveAsciiVortex() {
           </div>
         </div>
       )}
+      {/* Floating Export Button - Bottom right */}
+      <div className="fixed bottom-6 right-6 z-30 pointer-events-auto">
+        <Tooltip content="Export as PNG (Full HD)">
+          <button
+            onClick={handleExportPNG}
+            className="glass-button p-3 text-green-300 border-green-500/30 hover:border-green-500/50 transition-all duration-200 hover:scale-105 cursor-pointer"
+          >
+            <Download size={20} />
+          </button>
+        </Tooltip>
+      </div>
       
-      {/* Instruções - respeitando margem do navbar */}
-      {!hasImage && (
-        <div className="absolute bottom-4 left-4 z-20 text-white/60 text-sm max-w-xs">
-          <p>Upload uma imagem para criar caracteres ASCII apenas na máscara da imagem</p>
-        </div>
-      )}
     </div>
   )
 }

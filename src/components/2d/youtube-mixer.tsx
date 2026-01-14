@@ -2,7 +2,21 @@
 
 import React, { useState, useCallback, useEffect, useRef } from 'react'
 import { User, LogOut, Home, Coffee, UserCheck, Eye, X, ChevronUp, EyeOff, Trash2, Share2, ListX } from 'lucide-react'
-import { mixService, authService, useAuth, type Mix } from '@/lib/supabase'
+import { mixService, authService, profileService, useAuth, type Mix } from '@/lib/supabase'
+
+interface UserProfile {
+  id: string
+  name: string
+  avatar_url: string | null
+  bio: string | null
+  twitter_url: string | null
+  instagram_url: string | null
+  youtube_url: string | null
+  website_url: string | null
+  created_at: string
+  public_mixes_count: number
+  total_likes_count: number
+}
 import { generateShareUrl, generateSlotsUrl } from '@/lib/utils'
 import { useURLSync, useValidation, useToast, useMixState, useMixLoader, usePlayerRefs, usePlayerOperations } from '@/hooks'
 import { fetchVideoTitle, fetchPlaylistInfo, getDefaultSlots, getGridLayout } from '@/utils/youtubeUtils'
@@ -15,6 +29,7 @@ import Link from 'next/link'
 // Import new components
 import MasterControlsBar from './MasterControlsBar'
 import MixerSlot from './MixerSlot'
+import AddSlotButton from './AddSlotButton'
 import PresetPanel from './PresetPanel'
 import PublicMixesPanel from './PublicMixesPanel'
 import SaveMixDialog from './SaveMixDialog'
@@ -29,6 +44,9 @@ import MixStructuredData from '../StructuredData'
 import AnimatedTitle from './AnimatedTitle'
 import MobileBlockDialog from './MobileBlockDialog'
 import KeyboardHelpDialog from './KeyboardHelpDialog'
+import UserProfileDialog from './UserProfileDialog'
+import EditProfileDialog from './EditProfileDialog'
+import Tooltip from './Tooltip'
 
 // YouTube API types
 interface YouTubePlayerEvent {
@@ -68,6 +86,8 @@ export default function YouTubeMixer() {
     reloadPlayer,
     playerRefs,
     audioRefs,
+    visibleSlotCount,
+    setVisibleSlotCount,
   } = useMixer()
 
   // Use theme context
@@ -112,6 +132,8 @@ export default function YouTubeMixer() {
   const [gridLayout, setGridLayout] = useState<1 | 2 | 4>(4)
   const [isMobile, setIsMobile] = useState(false)
   const [showMobileWarning, setShowMobileWarning] = useState(false)
+  const [hasUserInteracted, setHasUserInteracted] = useState(false)
+  const [showAutoplayBlocked, setShowAutoplayBlocked] = useState(false)
   
   // Dialog states
   const [showSaveDialog, setShowSaveDialog] = useState(false)
@@ -126,10 +148,39 @@ export default function YouTubeMixer() {
     variant?: 'danger' | 'warning' | 'info' 
   } | null>(null)
   
+  // User profile dialog states
+  const [showUserProfile, setShowUserProfile] = useState(false)
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
+  const [selectedUserName, setSelectedUserName] = useState<string | null>(null)
+  const [profileCache, setProfileCache] = useState<Map<string, { profile: UserProfile | null; mixes: Mix[]; timestamp: number }>>(new Map())
+  const [isLoadingProfile, setIsLoadingProfile] = useState(false)
+  
+  // Edit profile dialog states
+  const [showEditProfileDialog, setShowEditProfileDialog] = useState(false)
+  const [currentProfile, setCurrentProfile] = useState<{
+    name: string | null
+    avatar_url: string | null
+    bio: string | null
+    twitter_url: string | null
+    instagram_url: string | null
+    youtube_url: string | null
+    website_url: string | null
+  } | null>(null)
+  const [isLoadingProfileEdit, setIsLoadingProfileEdit] = useState(false)
+  
+  // Current user profile state for header display
+  const [currentUserProfile, setCurrentUserProfile] = useState<{
+    name: string | null
+    avatar_url: string | null
+  } | null>(null)
+  const [avatarLoadError, setAvatarLoadError] = useState(false)
+  
   // Form states
   const [newMixName, setNewMixName] = useState('')
   const [newMixDescription, setNewMixDescription] = useState('')
+  const [newMixEmoji, setNewMixEmoji] = useState('💿')
   const [isPublicMix, setIsPublicMix] = useState(true)
+  const [isAnonymous, setIsAnonymous] = useState(false)
   const [slotPresetName, setSlotPresetName] = useState('')
 
   
@@ -144,6 +195,22 @@ export default function YouTubeMixer() {
   const [backgroundVideoEnabled, setBackgroundVideoEnabled] = useState(true)
   const [isControlsVisible, setIsControlsVisible] = useState(true)
   const [isFullScreen, setIsFullScreen] = useState(false)
+  
+  // Animation states for slot removal
+  const [removingSlotId, setRemovingSlotId] = useState<string | null>(null)
+  const [slotsToHide, setSlotsToHide] = useState<string[]>([])
+  const [showAddButton, setShowAddButton] = useState(false)
+  
+  // Control add button visibility based on slot count with smooth transition
+  useEffect(() => {
+    if (visibleSlotCount < 4) {
+      // Show add button immediately when slot count drops below 4
+      setShowAddButton(true)
+    } else {
+      // Hide add button when at max slots
+      setShowAddButton(false)
+    }
+  }, [visibleSlotCount])
   
   // Auth hook
   const { user, loading: authLoading, signOut } = useAuth()
@@ -183,6 +250,7 @@ export default function YouTubeMixer() {
     setGlobalVolume,
     setIsGlobalPlaying,
     setCurrentMixFromData,
+    setVisibleSlotCount,
     stopAllCurrentPlayers: () => stopAllCurrentPlayersRef.current?.(),
     createYouTubePlayer,
     createPlaylistPlayer,
@@ -194,9 +262,18 @@ export default function YouTubeMixer() {
   // Use URL sync hook with unified loadMix
   const { isLoadingFromURL } = useURLSync({
     isYouTubeAPILoaded,
-    loadMix: (mix) => loadMix(mix, { incrementPlays: true }),
+    loadMix: (mix, options) => loadMix(mix, { incrementPlays: true, ...options }),
     showToast
   })
+
+  // Auto-expand visible slots when active players exceed current visible count
+  useEffect(() => {
+    const activePlayersCount = players.filter(p => p.url || p.fileName).length
+    const desiredVisible = Math.min(4, Math.max(2, activePlayersCount))
+    if (desiredVisible > visibleSlotCount) {
+      setVisibleSlotCount(desiredVisible)
+    }
+  }, [players, visibleSlotCount, setVisibleSlotCount])
 
   // Update current time for all playing videos with background sync
   useEffect(() => {
@@ -233,6 +310,14 @@ export default function YouTubeMixer() {
 
     return () => clearInterval(interval)
   }, [players, setPlayers, syncBackgroundPlayer])
+
+  // Show autoplay blocked message
+  const showAutoplayBlockedMessage = useCallback(() => {
+    if (!hasUserInteracted) {
+      setShowAutoplayBlocked(true)
+      setTimeout(() => setShowAutoplayBlocked(false), 5000) // Hide after 5 seconds
+    }
+  }, [hasUserInteracted])
 
   // Utility function for auth checks
   const requireAuth = useCallback(() => {
@@ -295,6 +380,7 @@ export default function YouTubeMixer() {
         url: p.url,
         volume: p.volume,
         isLooping: p.isLooping,
+        playbackRate: p.playbackRate || 1,
         type: p.type,
         fileName: p.fileName,
         videoId: p.videoId,
@@ -338,11 +424,16 @@ export default function YouTubeMixer() {
         newMixName.trim(), 
         config, 
         isPublicMix,
-        newMixDescription.trim() || undefined
+        newMixDescription.trim() || undefined,
+        undefined, // icon
+        isAnonymous,
+        newMixEmoji && newMixEmoji.trim() ? newMixEmoji.trim() : '💿'
       )
       
       setNewMixName('')
       setNewMixDescription('')
+      setNewMixEmoji('💿')
+      setIsAnonymous(false)
       setShowSaveDialog(false)
       await loadUserMixes(user)
       showToast('Mix saved successfully! 🎵', 'success')
@@ -352,7 +443,7 @@ export default function YouTubeMixer() {
     } finally {
       setLoadingMixes(false)
     }
-  }, [requireAuth, newMixName, newMixDescription, isPublicMix, getCurrentMixConfig, loadUserMixes, showToast])
+  }, [requireAuth, newMixName, newMixDescription, newMixEmoji, isPublicMix, isAnonymous, getCurrentMixConfig, loadUserMixes, showToast])
 
   // Save slot preset
   const handleSaveSlotPreset = useCallback(async () => {
@@ -392,14 +483,16 @@ export default function YouTubeMixer() {
           videoId: player.videoId
         }],
         globalVolume: 100,
-        isSlotPreset: true
+        isSlotPreset: true,
+        presetCategory: 'user-presets' as const
       }
 
       await mixService.saveMix(
         slotPresetName.trim(),
         slotConfig,
         false,
-        `Preset saved from ${player.videoTitle || player.fileName || player.url}`
+        `Preset saved from ${player.videoTitle || player.fileName || player.url}`,
+        'Heart' // Default icon for new presets
       )
 
       setSlotPresetName('')
@@ -425,7 +518,7 @@ export default function YouTubeMixer() {
       setShowMobileBlockDialog(true)
       return
     }
-    await loadMix(mix, { incrementPlays: false })
+    await loadMix(mix, { incrementPlays: false, autoplay: true })
   }, [loadMix, isMobile])
   
   // Load random mix (replaces all slots)
@@ -443,10 +536,19 @@ export default function YouTubeMixer() {
         return
       }
 
-      // Stop all current players and pause any playing content
-      stopAllCurrentPlayers()
+      // Clear everything as if clicking "Clear all slots" (destroys players and resets state)
+      console.log('🎲 [RANDOM_MIX] Clearing all slots first')
+      clearPlayerRefs()
+      setPlayers(getDefaultSlots())
+      setIsGlobalPlaying(false)
+      setCurrentMixFromData(null)
+      
+      // Set to 4 slots for random mix
+      setVisibleSlotCount(4)
+      console.log('🎲 [RANDOM_MIX] Set visible slots to 4')
 
-      // Reset to empty slots
+      // Wait a bit for state to update, then get fresh empty slots
+      await new Promise(resolve => setTimeout(resolve, 100))
       const emptyPlayers = getDefaultSlots()
       
       // Combine all available presets
@@ -459,7 +561,8 @@ export default function YouTubeMixer() {
         { name: 'Fire', url: 'https://www.youtube.com/watch?v=mSX3OyW9Rao' },
         { name: 'Makita', url: 'https://www.youtube.com/watch?v=BFl_AvhXsOE&ab' },
         { name: 'Cricket', url: 'https://www.youtube.com/watch?v=3u2FkPfIwBc' },
-        { name: 'Radio', url: 'https://www.youtube.com/watch?v=gm7z_27oraI&t' }
+        { name: 'Radio', url: 'https://www.youtube.com/watch?v=gm7z_27oraI&t' },
+        { name: 'Wind', url: 'https://www.youtube.com/watch?v=7uKvdJ8A9lw' }
       ]
 
       const environmentPresets = [
@@ -499,8 +602,10 @@ export default function YouTubeMixer() {
       }
 
       // Load selected presets into slots
+      console.log('🎲 [RANDOM_MIX] Selected presets:', selectedPresets.map(p => p.name))
       selectedPresets.forEach((preset, index) => {
         if (index < emptyPlayers.length) {
+          console.log(`🎲 [RANDOM_MIX] Loading preset ${index + 1}: ${preset.name}`)
           emptyPlayers[index] = {
             ...emptyPlayers[index],
             url: preset.url,
@@ -514,26 +619,29 @@ export default function YouTubeMixer() {
         }
       })
 
+      // Set new empty baseline before creating players
+      console.log('🎲 [RANDOM_MIX] Setting players with loaded presets')
       setPlayers(emptyPlayers)
-      setCurrentMixFromData(null) // Clear current mix
 
       // Create YouTube players for loaded content
       setTimeout(() => {
+        console.log('🎲 [RANDOM_MIX] Creating YouTube players')
         emptyPlayers.forEach((player, index) => {
           if (player.url && player.type === 'youtube') {
-            // Stagger player creation to avoid conflicts
+            console.log(`🎲 [RANDOM_MIX] Creating player ${index + 1}: ${player.title}`)
+            // Stagger player creation to avoid conflicts - increased delay
             setTimeout(() => {
               createYouTubePlayer(player)
-            }, index * 100)
+            }, index * 200) // Increased from 100ms to 200ms
           }
         })
         
         // Activate global play state with longer delay for first load
         setTimeout(() => {
+          console.log('🎲 [RANDOM_MIX] Activating global play state')
           setIsGlobalPlaying(true)
-        
-        }, 800)
-      }, 300)
+        }, 1200) // Increased from 800ms to 1200ms
+      }, 500) // Increased from 300ms to 500ms
 
       showToast(`Random mix loaded! 🎲 (4 presets)`, 'success')
     } catch (error) {
@@ -541,7 +649,7 @@ export default function YouTubeMixer() {
       showToast('Error loading random mix', 'error')
     // Re-enable auto-save even if there's an error
     }
-}, [stopAllCurrentPlayers, getDefaultSlots, setPlayers, setCurrentMixFromData, userMixes, showToast, getYouTubeVideoId, createYouTubePlayer, setIsGlobalPlaying, isYouTubeAPILoaded])
+}, [clearPlayerRefs, getDefaultSlots, setPlayers, setCurrentMixFromData, setVisibleSlotCount, userMixes, showToast, getYouTubeVideoId, createYouTubePlayer, setIsGlobalPlaying, isYouTubeAPILoaded])
   
   // Load public/explore mix (wrapper for unified loader with play count)
   const loadExploreMix = useCallback(async (mix: Mix) => {
@@ -550,7 +658,7 @@ export default function YouTubeMixer() {
       setShowMobileBlockDialog(true)
       return
     }
-    await loadMix(mix, { incrementPlays: true })
+    await loadMix(mix, { incrementPlays: true, autoplay: true })
   }, [loadMix, isMobile])
 
   // Save recent URL with title
@@ -585,7 +693,7 @@ export default function YouTubeMixer() {
   // updateSlot moved to usePlayerOperations hook
 
   // Load preset to available slot (simplified)
-  const loadPresetToAvailableSlot = useCallback((url: string) => {
+  const loadPresetToAvailableSlot = useCallback((url: string, shouldLoop: boolean = false) => {
     // Check if URL is already being used
     const videoId = getYouTubeVideoId(url)
     const existingPlayer = players.find(p => 
@@ -602,8 +710,22 @@ export default function YouTubeMixer() {
       return
     }
 
-    updateSlot(emptySlot.id, url)
+    updateSlot(emptySlot.id, url, shouldLoop)
   }, [players, updateSlot])
+
+  // Toggle preset: if already playing, remove it; otherwise load into an available slot
+  const togglePreset = useCallback((url: string) => {
+    const videoId = getYouTubeVideoId(url)
+    const existingPlayer = players.find(p => 
+      p.url === url || (videoId && p.videoId === videoId)
+    )
+    if (existingPlayer) {
+      clearSlot(existingPlayer.id)
+      showToast('Preset removed from slot', 'info')
+      return
+    }
+    loadPresetToAvailableSlot(url)
+  }, [players, getYouTubeVideoId, clearSlot, loadPresetToAvailableSlot, showToast])
 
   // Playlist shuffle state
   const [playlistShuffle, setPlaylistShuffle] = useState<{ [key: string]: boolean }>({})
@@ -804,16 +926,38 @@ export default function YouTubeMixer() {
           })
         }
         
-        // Play then fade in
-        audio.play().then(() => {
-          audio.volume = 0
-          fadeAudio(audio, targetVolume, 300)
-        }).catch(error => {
-          console.log('Autoplay prevented by browser:', error)
-        })
+        // Play then fade in - with better error handling and user interaction check
+        if (hasUserInteracted) {
+          audio.play().then(() => {
+            audio.volume = 0
+            fadeAudio(audio, targetVolume, 300)
+            // Update player state to reflect playing
+            setPlayers(prev => 
+              prev.map(p => 
+                p.id === playerId ? { ...p, isPlaying: true } : p
+              )
+            )
+          }).catch(error => {
+            console.log('Autoplay prevented by browser for audio:', error)
+            showAutoplayBlockedMessage()
+            // Mark as not playing - user will need to click to start
+            setPlayers(prev => 
+              prev.map(p => 
+                p.id === playerId ? { ...p, isPlaying: false } : p
+              )
+            )
+          })
+        } else {
+          // No user interaction yet - mark as not playing
+          setPlayers(prev => 
+            prev.map(p => 
+              p.id === playerId ? { ...p, isPlaying: false } : p
+            )
+          )
+        }
       }
     }
-  }, [players, globalVolume, fadeAudio, isMobile, backgroundVideoEnabled])
+  }, [players, globalVolume, fadeAudio, isMobile, backgroundVideoEnabled, hasUserInteracted, showAutoplayBlockedMessage])
 
   // Global play/pause with fade effects and state validation
   const toggleGlobalPlayWithFade = useCallback(() => {
@@ -856,18 +1000,39 @@ export default function YouTubeMixer() {
           const audio = audioRefs.current[player.id]
           const targetVolume = (globalVolume / 100) * (player.volume / 100)
           
-          audio.play().then(() => {
-            audio.volume = 0
-            fadeAudio(audio, targetVolume, 400)
-          }).catch(error => {
-            console.log('Autoplay prevented by browser:', error)
-          })
+          if (hasUserInteracted) {
+            audio.play().then(() => {
+              audio.volume = 0
+              fadeAudio(audio, targetVolume, 400)
+              // Update player state to reflect playing
+              setPlayers(prev => 
+                prev.map(p => 
+                  p.id === player.id ? { ...p, isPlaying: true } : p
+                )
+              )
+            }).catch(error => {
+              console.log('Autoplay prevented by browser for global play:', error)
+              // Mark as not playing - user will need to click to start
+              setPlayers(prev => 
+                prev.map(p => 
+                  p.id === player.id ? { ...p, isPlaying: false } : p
+                )
+              )
+            })
+          } else {
+            // No user interaction yet - mark as not playing
+            setPlayers(prev => 
+              prev.map(p => 
+                p.id === player.id ? { ...p, isPlaying: false } : p
+              )
+            )
+          }
         }
       })
     }
     
     toggleGlobalPlay()
-  }, [players, isGlobalPlaying, globalVolume, fadeAudio, toggleGlobalPlay])
+  }, [players, isGlobalPlaying, globalVolume, fadeAudio, toggleGlobalPlay, hasUserInteracted])
 
   // Vinyl toggle - controls global play state
   const toggleVinyl = useCallback(() => {
@@ -890,20 +1055,23 @@ export default function YouTubeMixer() {
     const finalVolume = (volume * globalVolume) / 100
     
     // Apply to YouTube player
-    if (playerRefs.current[playerId] && typeof playerRefs.current[playerId].setVolume === 'function') {
-      try {
-        playerRefs.current[playerId].setVolume(finalVolume)
-      } catch (error) {
-        console.log(`Player ${playerId} not ready for volume change`)
+    if (currentPlayer.type === 'youtube') {
+      const playerRef = playerRefs.current[playerId]
+      
+      if (playerRef && typeof playerRef.setVolume === 'function') {
+        try {
+          playerRef.setVolume(finalVolume)
+        } catch (error) {
+          console.log(`Player ${playerId} not ready for volume change`)
+        }
       }
     }
     
     // Apply to audio element
-    if (audioRefs.current[playerId]) {
+    if (currentPlayer.type === 'audio' && audioRefs.current[playerId]) {
       audioRefs.current[playerId].volume = finalVolume / 100
     }
   }, [players, setPlayers, globalVolume, playerRefs, audioRefs])
-
 
   // Set playback rate
   const setPlaybackRate = useCallback((playerId: string, rate: number) => {
@@ -927,6 +1095,77 @@ export default function YouTubeMixer() {
   }, [players, setPlayers])
 
   // seekTo moved to usePlayerOperations hook
+
+  // Reload player - literally close and reopen
+  const handleReloadPlayer = useCallback((playerId: string) => {
+    const currentPlayer = players.find(p => p.id === playerId)
+    if (!currentPlayer) return
+
+    console.log('🔄 [RELOAD_PLAYER] Reloading player:', playerId)
+
+    // Store current player data before clearing
+    const playerData = {
+      url: currentPlayer.url,
+      videoId: currentPlayer.videoId,
+      videoTitle: currentPlayer.videoTitle,
+      volume: currentPlayer.volume,
+      isLooping: currentPlayer.isLooping,
+      playbackRate: currentPlayer.playbackRate,
+      type: currentPlayer.type,
+      fileName: currentPlayer.fileName,
+      isPlaylist: currentPlayer.isPlaylist,
+      playlistId: currentPlayer.playlistId,
+      playlistTitle: currentPlayer.playlistTitle,
+      playlistVideos: currentPlayer.playlistVideos,
+      currentPlaylistIndex: currentPlayer.currentPlaylistIndex
+    }
+
+    // Step 1: Clear the player completely
+    clearPlayerRefs(playerId)
+    
+    // Step 2: Clear DOM element
+    const container = document.getElementById(playerId)
+    if (container) {
+      container.innerHTML = ''
+    }
+
+    // Step 3: Reset state temporarily
+    setPlayers(prev => 
+      prev.map(p => 
+        p.id === playerId 
+          ? { ...p, isPlaying: false, currentTime: 0 } 
+          : p
+      )
+    )
+
+    // Step 4: Wait for cleanup, then recreate player
+    setTimeout(() => {
+      if (playerData.type === 'youtube') {
+        const updatedPlayer = {
+          ...currentPlayer,
+          ...playerData,
+          isPlaying: false,
+          currentTime: 0
+        }
+        
+        if (playerData.isPlaylist) {
+          createPlaylistPlayer(updatedPlayer)
+        } else {
+          createYouTubePlayer(updatedPlayer)
+        }
+      } else if (playerData.type === 'audio' && playerData.fileName) {
+        // For audio files, we need to recreate the audio element
+        // This is handled by the file upload logic, so we just trigger a re-render
+        setPlayers(prev => 
+          prev.map(p => 
+            p.id === playerId 
+              ? { ...p, isPlaying: true } 
+              : p
+          )
+        )
+      }
+    }, 300)
+  }, [players, clearPlayerRefs, setPlayers, createYouTubePlayer, createPlaylistPlayer])
 
   // File upload
   const handleFileUpload = useCallback((slotId: string, file: File) => {
@@ -1020,18 +1259,33 @@ export default function YouTubeMixer() {
     })
     audioRefs.current[slotId] = audio
 
-    // Always autoplay audio files
-    audio.play().catch(error => {
-      console.log('Autoplay prevented by browser:', error)
-    })
-    
-    // Update player state to reflect playing status
-    setPlayers(prev => 
-      prev.map(p => 
-        p.id === slotId ? { ...p, isPlaying: true } : p
+    // Try to autoplay audio files if user has interacted
+    if (hasUserInteracted) {
+      audio.play().then(() => {
+        // Update player state to reflect playing status
+        setPlayers(prev => 
+          prev.map(p => 
+            p.id === slotId ? { ...p, isPlaying: true } : p
+          )
+        )
+      }).catch(error => {
+        console.log('Autoplay prevented by browser for file upload:', error)
+        // Mark as not playing - user will need to click to start
+        setPlayers(prev => 
+          prev.map(p => 
+            p.id === slotId ? { ...p, isPlaying: false } : p
+          )
+        )
+      })
+    } else {
+      // No user interaction yet - mark as not playing
+      setPlayers(prev => 
+        prev.map(p => 
+          p.id === slotId ? { ...p, isPlaying: false } : p
+        )
       )
-    )
-  }, [players, showToast, setPlayers, clearPlayerRefs])
+    }
+  }, [players, showToast, setPlayers, clearPlayerRefs, hasUserInteracted])
 
   // Handle login
   const handleLogin = useCallback(async () => {
@@ -1066,7 +1320,11 @@ export default function YouTubeMixer() {
   // Handle share mix
   const handleShareMix = useCallback(async (mix: Mix) => {
     // Use slug if available, otherwise fallback to ID
-    const shareUrl = generateShareUrl(mix, window.location.origin, true)
+    const shareUrl = generateShareUrl(
+      { id: mix.id, name: mix.name, slug: mix.slug || undefined },
+      window.location.origin,
+      true
+    )
     
     try {
       // Simple clipboard copy
@@ -1235,15 +1493,15 @@ export default function YouTubeMixer() {
               } else {
                 createYouTubePlayer(player)
               }
-            }, index * 150)
+            }, index * 200) // Increased from 150ms to 200ms
           }
         })
         
         // Activate global play state
         setTimeout(() => {
           setIsGlobalPlaying(true)
-        }, 1000)
-      }, 300)
+        }, 1200) // Increased from 1000ms to 1200ms
+      }, 500) // Increased from 300ms to 500ms
 
       showToast(`🎵 "${mixData.name}" pasted successfully!`, 'success')
     } catch (error) {
@@ -1325,13 +1583,48 @@ export default function YouTubeMixer() {
     clearPlayerRefs()
     setPlayers(getDefaultSlots())
     setIsGlobalPlaying(false)
+    setVisibleSlotCount(2) // Reset to 2 slots
     
     // Clear current mix info
     setCurrentMixFromData(null)
     
     
     // URL sync removed - no automatic URL updates
-  }, [clearPlayerRefs, getDefaultSlots, setPlayers, setIsGlobalPlaying, setCurrentMixFromData])
+  }, [clearPlayerRefs, getDefaultSlots, setPlayers, setIsGlobalPlaying, setCurrentMixFromData, setVisibleSlotCount])
+
+  // Handle hiding a slot
+  const handleHideSlot = useCallback((slotId: string) => {
+    if (visibleSlotCount <= 2) return // Don't allow hiding below 2 slots
+    
+    // Find the slot index
+    const slotIndex = players.findIndex(p => p.id === slotId)
+    if (slotIndex === -1) return
+    
+    // Start exit animation
+    setRemovingSlotId(slotId)
+    setSlotsToHide(prev => [...prev, slotId])
+    
+    // Clear the slot content first
+    clearSlot(slotId)
+    
+    // Wait for animation to complete before removing from layout
+    setTimeout(() => {
+      setVisibleSlotCount(Math.max(2, visibleSlotCount - 1))
+      setRemovingSlotId(null)
+      setSlotsToHide(prev => prev.filter(id => id !== slotId))
+    }, 300) // Match animation duration
+    
+    showToast('Slot hidden', 'info')
+  }, [visibleSlotCount, players, clearSlot, setVisibleSlotCount, showToast])
+
+  // Handle adding a slot
+  const handleAddSlot = useCallback(() => {
+    if (visibleSlotCount >= 4) return // Don't allow more than 4 slots
+    
+    // Add slot with smooth entrance animation
+    setVisibleSlotCount(Math.min(4, visibleSlotCount + 1))
+    showToast('Slot added', 'info')
+  }, [visibleSlotCount, setVisibleSlotCount, showToast])
 
 
   // Handle delete mix
@@ -1381,6 +1674,182 @@ export default function YouTubeMixer() {
     }
   }, [requireAuth, loadUserMixes, showToast])
 
+  // Handle update mix (description, is_public, etc)
+  const handleUpdateMix = useCallback(async (mixId: string, updates: { description?: string; is_public?: boolean }) => {
+    if (!requireAuth()) return
+    
+    try {
+      setLoadingMixes(true)
+      await mixService.updateMix(mixId, updates)
+      await loadUserMixes(user)
+      
+      // Update public mixes if visibility changed
+      if (updates.is_public !== undefined) {
+        await loadPublicMixes(mixSortBy)
+      }
+      
+      const message = updates.is_public !== undefined 
+        ? updates.is_public 
+          ? 'Mix is now public!' 
+          : 'Mix is now private!'
+        : 'Mix updated successfully!'
+      
+      showToast(message, 'success')
+    } catch (error) {
+      console.error('Error updating mix:', error)
+      showToast('Error updating mix', 'error')
+    } finally {
+      setLoadingMixes(false)
+    }
+  }, [requireAuth, user, loadUserMixes, showToast, loadPublicMixes, mixSortBy])
+
+  // Handle update preset category (drag and drop between groups)
+  const handleUpdatePresetCategory = useCallback(async (mixId: string, category: 'textures' | 'loops' | 'user-presets') => {
+    if (!requireAuth()) return
+    
+    try {
+      setLoadingMixes(true)
+      const mix = userMixes.find(m => m.id === mixId)
+      if (!mix || !mix.config.isSlotPreset) return
+      
+      await mixService.updateMix(mixId, {
+        config: {
+          ...mix.config,
+          presetCategory: category
+        }
+      })
+      
+      await loadUserMixes(user)
+      showToast(`Preset moved to ${category === 'textures' ? 'Textures' : category === 'loops' ? 'Loops' : 'User Presets'}`, 'success')
+    } catch (error) {
+      console.error('Error updating preset category:', error)
+      showToast('Error moving preset', 'error')
+    } finally {
+      setLoadingMixes(false)
+    }
+  }, [requireAuth, user, userMixes, loadUserMixes, showToast])
+
+  // Handle update preset icon
+  const handleUpdatePresetIcon = useCallback(async (mixId: string, icon: string) => {
+    if (!requireAuth()) return
+    
+    try {
+      setLoadingMixes(true)
+      await mixService.updateMix(mixId, { icon })
+      await loadUserMixes(user)
+      showToast('Preset icon updated!', 'success')
+    } catch (error) {
+      console.error('Error updating preset icon:', error)
+      showToast('Error updating preset icon', 'error')
+    } finally {
+      setLoadingMixes(false)
+    }
+  }, [requireAuth, user, loadUserMixes, showToast])
+
+  // Handle open user profile
+  const handleOpenUserProfile = useCallback(async (userId: string, userName: string) => {
+    console.log('👤 [OPEN_PROFILE] Opening profile for:', userName, userId)
+    
+    // Check if we already have cached data (valid for 5 minutes)
+    const cached = profileCache.get(userId)
+    const now = Date.now()
+    const CACHE_DURATION = 5 * 60 * 1000 // 5 minutes
+    
+    if (cached && (now - cached.timestamp) < CACHE_DURATION) {
+      console.log('📦 [OPEN_PROFILE] Using cached data')
+      // Use cached data - open dialog immediately
+      setSelectedUserId(userId)
+      setSelectedUserName(userName)
+      setShowUserProfile(true)
+      return
+    }
+    
+    console.log('⏳ [OPEN_PROFILE] No cache, will load data first')
+    // No cache - set loading state, then open dialog
+    // The dialog will load data automatically via useEffect
+    setIsLoadingProfile(true)
+    setSelectedUserId(userId)
+    setSelectedUserName(userName)
+    
+    // Small delay to ensure state is set before opening
+    await new Promise(resolve => setTimeout(resolve, 100))
+    setShowUserProfile(true)
+  }, [profileCache])
+
+  // Handle open edit profile dialog
+  const handleOpenEditProfile = useCallback(async () => {
+    if (!requireAuth()) return
+
+    try {
+      setIsLoadingProfileEdit(true)
+      const profile = await profileService.getCurrentProfile()
+      setCurrentProfile(profile)
+      setShowEditProfileDialog(true)
+    } catch (error) {
+      console.error('Error loading profile:', error)
+      showToast('Error loading profile', 'error')
+    } finally {
+      setIsLoadingProfileEdit(false)
+    }
+  }, [requireAuth, showToast])
+
+  // Handle update profile
+  const handleUpdateProfile = useCallback(async (profileUpdates: {
+    name: string
+    avatar_url: string | null
+    bio: string | null
+    twitter_url: string | null
+    instagram_url: string | null
+    youtube_url: string | null
+    website_url: string | null
+  }) => {
+    try {
+      setIsLoadingProfileEdit(true)
+      await profileService.updateProfile({
+        name: profileUpdates.name,
+        avatar_url: profileUpdates.avatar_url,
+        bio: profileUpdates.bio,
+        twitter_url: profileUpdates.twitter_url,
+        instagram_url: profileUpdates.instagram_url,
+        youtube_url: profileUpdates.youtube_url,
+        website_url: profileUpdates.website_url
+      })
+      
+      // Update current profile state
+      setCurrentProfile({
+        name: profileUpdates.name,
+        avatar_url: profileUpdates.avatar_url,
+        bio: profileUpdates.bio,
+        twitter_url: profileUpdates.twitter_url,
+        instagram_url: profileUpdates.instagram_url,
+        youtube_url: profileUpdates.youtube_url,
+        website_url: profileUpdates.website_url
+      })
+      
+      // Update current user profile for header display
+      setCurrentUserProfile({
+        name: profileUpdates.name,
+        avatar_url: profileUpdates.avatar_url
+      })
+      setAvatarLoadError(false) // Reset error state when profile is updated
+      
+      // Invalidate profile cache for current user
+      if (user) {
+        const newCache = new Map(profileCache)
+        newCache.delete(user.id)
+        setProfileCache(newCache)
+      }
+      
+      showToast('Profile updated successfully! ✨', 'success')
+      setShowEditProfileDialog(false)
+    } catch (error) {
+      console.error('Error updating profile:', error)
+      showToast('Error updating profile', 'error')
+    } finally {
+      setIsLoadingProfileEdit(false)
+    }
+  }, [user, profileCache, setProfileCache, showToast])
+
   // Handle open slot preset dialog
   const handleOpenSlotPresetDialog = useCallback((slotId: string) => {
     const player = players.find(p => p.id === slotId)
@@ -1401,20 +1870,51 @@ export default function YouTubeMixer() {
   // Handle autoplay consent
   const handleAutoplayAccept = useCallback(() => {
     setShowAutoplayConsent(false)
+    setHasUserInteracted(true)
     showToast('Auto-play ativado! 🎵', 'success')
   }, [showToast])
 
   const handleAutoplayDismiss = useCallback(() => {
     setShowAutoplayConsent(false)
+    setHasUserInteracted(true)
     showToast('Auto-play permanece ativo', 'info')
   }, [showToast])
+
+  // Handle user interaction to enable autoplay
+  const handleUserInteraction = useCallback(() => {
+    if (!hasUserInteracted) {
+      setHasUserInteracted(true)
+      setShowAutoplayBlocked(false)
+      console.log('🎯 User interaction detected - autoplay enabled')
+    }
+  }, [hasUserInteracted])
 
   // Effects
   useEffect(() => {
     if (user) {
         loadUserMixes(user)
+        // Load current user profile for header display
+        profileService.getCurrentProfile()
+          .then(profile => {
+            setCurrentUserProfile({
+              name: profile.name,
+              avatar_url: profile.avatar_url
+            })
+            setAvatarLoadError(false) // Reset error state when loading new profile
+          })
+          .catch(error => {
+            console.error('Error loading user profile:', error)
+            // Set fallback to user metadata if profile fetch fails
+            setCurrentUserProfile({
+              name: user.user_metadata?.name || null,
+              avatar_url: user.user_metadata?.avatar_url || null
+            })
+            setAvatarLoadError(false) // Reset error state
+          })
     } else {
       setUserMixes([])
+      setCurrentUserProfile(null)
+      setAvatarLoadError(false) // Reset error state on logout
     }
   }, [user, loadUserMixes])
 
@@ -1449,6 +1949,23 @@ export default function YouTubeMixer() {
       setShowAutoplayConsent(true)
     }
   }, [])
+
+  // Add user interaction listeners
+  useEffect(() => {
+    const handleClick = () => handleUserInteraction()
+    const handleKeyDown = () => handleUserInteraction()
+    const handleTouch = () => handleUserInteraction()
+
+    document.addEventListener('click', handleClick)
+    document.addEventListener('keydown', handleKeyDown)
+    document.addEventListener('touchstart', handleTouch)
+
+    return () => {
+      document.removeEventListener('click', handleClick)
+      document.removeEventListener('keydown', handleKeyDown)
+      document.removeEventListener('touchstart', handleTouch)
+    }
+  }, [handleUserInteraction])
 
   // Mobile detection
   useEffect(() => {
@@ -1612,9 +2129,8 @@ export default function YouTubeMixer() {
 
   useEffect(() => {
     return () => {
-      toasts.forEach(toast => {
-        if (toast.timeout) clearTimeout(toast.timeout)
-      })
+      // Cleanup any pending timeouts if needed
+      // Toast cleanup is handled by the useToast hook
     }
   }, [toasts])
 
@@ -1735,13 +2251,14 @@ export default function YouTubeMixer() {
                   🎬
                 </span>
               )}
-              <button 
-                onClick={() => setShowChangelogDialog(true)}
-                className="text-xs text-theme-secondary hover:text-accent transition-all duration-200 cursor-pointer underline decoration-dotted underline-offset-2 hover:scale-105"
-                title="View changelog"
-              >
-                v0.2.3
-              </button>
+              <Tooltip content="View changelog">
+                <button 
+                  onClick={() => setShowChangelogDialog(true)}
+                  className="text-xs text-theme-secondary hover:text-accent transition-all duration-200 cursor-pointer underline decoration-dotted underline-offset-2 hover:scale-105"
+                >
+                  v0.2.4
+                </button>
+              </Tooltip>
             </div>
             <div className="flex items-center gap-2 text-xs text-theme-secondary">
               <span>Press</span>
@@ -1766,19 +2283,34 @@ export default function YouTubeMixer() {
                 >
                   SAVE
                 </TextButton>
-              
+
                 <div className="flex items-center gap-2 text-sm">
-                  <User size={14} className="text-theme-secondary" />
-                  <span className="text-theme max-w-32 truncate" title={user.user_metadata?.name || user.email}>
-                    {user.user_metadata?.name || user.email}
-                  </span>
-                  <button
-                    onClick={handleLogout}
-                    className="text-theme-secondary hover:text-red-400 transition-colors p-1 cursor-pointer"
-                    title="Logout"
-                  >
-                    <LogOut size={14} />
-                  </button>
+                  {currentUserProfile?.avatar_url && !avatarLoadError ? (
+                    <img
+                      src={currentUserProfile.avatar_url}
+                      alt={currentUserProfile.name || user.email || 'User'}
+                      className="w-6 h-6 rounded-full border border-[var(--theme-glass-border)] flex-shrink-0 object-cover"
+                      onError={() => setAvatarLoadError(true)}
+                    />
+                  ) : (
+                    <User size={14} className="text-theme-secondary" />
+                  )}
+                  <Tooltip content="Click to edit profile">
+                    <button
+                      onClick={handleOpenEditProfile}
+                      className="text-theme max-w-32 truncate hover:text-[var(--theme-accent)] transition-colors cursor-pointer"
+                    >
+                      {currentUserProfile?.name || user.user_metadata?.name || user.email}
+                    </button>
+                  </Tooltip>
+                  <Tooltip content="Logout">
+                    <button
+                      onClick={handleLogout}
+                      className="text-theme-secondary hover:text-red-400 transition-colors p-1 cursor-pointer"
+                    >
+                      <LogOut size={14} />
+                    </button>
+                  </Tooltip>
                 </div>
               </>
             ) : (
@@ -1818,13 +2350,39 @@ export default function YouTubeMixer() {
                   Use a desktop browser to enjoy the full experience.
                 </div>
               </div>
-              <button
-                onClick={() => setShowMobileWarning(false)}
-                className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-colors p-1"
-                title="Dismiss"
-              >
-                <X size={16} />
-              </button>
+              <Tooltip content="Dismiss">
+                <button
+                  onClick={() => setShowMobileWarning(false)}
+                  className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-colors p-1"
+                >
+                  <X size={16} />
+                </button>
+              </Tooltip>
+            </div>
+          </div>
+        )}
+
+        {/* Autoplay Blocked Banner - Hidden in full screen */}
+        {!isFullScreen && showAutoplayBlocked && (
+          <div className="fixed top-4 left-4 right-4 z-40 glass-theme border border-yellow-500/30 rounded-lg p-3 backdrop-blur-sm">
+            <div className="flex items-start gap-3">
+              <div className="text-yellow-500 text-lg">🔇</div>
+              <div className="flex-1">
+                <div className="text-sm text-[var(--theme-text)] font-medium mb-1">
+                  Autoplay Blocked
+                </div>
+                <div className="text-xs text-[var(--theme-text-secondary)] leading-relaxed">
+                  Click anywhere to enable autoplay. This is required by your browser&apos;s autoplay policy.
+                </div>
+              </div>
+              <Tooltip content="Dismiss">
+                <button
+                  onClick={() => setShowAutoplayBlocked(false)}
+                  className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-colors p-1"
+                >
+                  <X size={16} />
+                </button>
+              </Tooltip>
             </div>
           </div>
         )}
@@ -1832,13 +2390,13 @@ export default function YouTubeMixer() {
         {/* Collapse All Panels Button - Floating - Hidden in full screen */}
         {!isFullScreen && (
           <div className="flex justify-center mb-2">
-          <button
-            onClick={toggleAllPanelsCollapse}
-            className={`group relative px-3 py-2 text-xs text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-all duration-300 font-mono cursor-pointer ${
-              allPanelsCollapsed ? 'opacity-30 hover:opacity-100' : 'opacity-30 hover:opacity-100'
-            }`}
-            title={allPanelsCollapsed ? 'Show all panels' : 'Hide all panels'}
-          >
+          <Tooltip content={allPanelsCollapsed ? 'Show all panels' : 'Hide all panels'}>
+            <button
+              onClick={toggleAllPanelsCollapse}
+              className={`group relative px-3 py-2 text-xs text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-all duration-300 font-mono cursor-pointer ${
+                allPanelsCollapsed ? 'opacity-30 hover:opacity-100' : 'opacity-30 hover:opacity-100'
+              }`}
+            >
             {/* Subtle background on hover */}
             <div className="absolute inset-0 bg-[var(--theme-glass-hover)] rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
             
@@ -1854,7 +2412,8 @@ export default function YouTubeMixer() {
             
             {/* Subtle border on hover */}
             <div className="absolute inset-0 rounded-lg border border-[var(--theme-glass-border)]/0 group-hover:border-[var(--theme-glass-border)]/50 transition-colors duration-300"></div>
-          </button>
+            </button>
+          </Tooltip>
         </div>
         )}
 
@@ -1873,11 +2432,15 @@ export default function YouTubeMixer() {
                 onHandleShareMix={handleShareMix}
                 onHandleLikeMix={handleLikeMix}
                 onLoadPublicMixes={loadPublicMixes}
+                onOpenUserProfile={handleOpenUserProfile}
                 user={user}
                 userMixes={userMixes}
                 onLoadMix={loadUserMix}
                 onHandleDeleteMix={handleDeleteMix}
                 onHandleRenameMix={handleRenameMix}
+                onHandleUpdateMix={handleUpdateMix}
+                activePlayers={players.map(p => ({ url: p.url, isPlaying: p.isPlaying }))}
+                currentMixId={currentMix.id}
               />
             )}
           </div>
@@ -1894,8 +2457,11 @@ export default function YouTubeMixer() {
               favoritosCollapsed={favoritosCollapsed}
               onSetFavoritosCollapsed={setFavoritosCollapsed}
               onLoadPresetToAvailableSlot={loadPresetToAvailableSlot}
+                onTogglePreset={togglePreset}
               onHandleRenameMix={handleRenameMix}
               onHandleDeleteMix={handleDeleteMix}
+              onHandleUpdatePresetCategory={handleUpdatePresetCategory}
+              onHandleUpdatePresetIcon={handleUpdatePresetIcon}
               onLoadRandomMix={loadRandomMix}
               activePlayers={players.filter(p => p.url || p.fileName).map(p => ({
                 url: p.url,
@@ -1906,114 +2472,167 @@ export default function YouTubeMixer() {
         </div>
         )}
 
-        {/* Control Buttons - Center positioned above slots */}
-        {!isFullScreen && (
-          <div className="flex justify-center items-center gap-2 mb-2">
-            {/* Hide/Show Slots Button */}
-            <button
-              onClick={() => setHideSlotsContent(prev => !prev)}
-              className={`group relative px-3 py-2 text-xs text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-all duration-300 font-mono cursor-pointer ${
-                hideSlotsContent ? 'opacity-30 hover:opacity-100' : 'opacity-30 hover:opacity-100'
-              }`}
-              title={hideSlotsContent ? 'Show slots content' : 'Hide slots content'}
-            >
-              <div className="absolute inset-0 bg-[var(--theme-glass-hover)]/30 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-              <div className="relative flex items-center gap-2">
-                <div className={`transform transition-transform duration-300 ${hideSlotsContent ? 'rotate-180' : 'rotate-0'}`}>
-                  <ChevronUp size={14} />
-                </div>
-                <span className="text-[10px] font-mono tracking-wider">
-                  {hideSlotsContent ? 'SHOW SLOTS' : 'HIDE SLOTS'}
-                </span>
-              </div>
-              <div className="absolute inset-0 rounded-lg border border-[var(--theme-glass-border)]/0 group-hover:border-[var(--theme-glass-border)]/50 transition-colors duration-300"></div>
-            </button>
-
-            {/* Hide/Show Videos Button (icon only) */}
-            <button
-              onClick={() => setHideAllVideos(prev => !prev)}
-              className="group relative p-2 text-xs text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-all duration-300 cursor-pointer opacity-30 hover:opacity-100"
-              title={hideAllVideos ? 'Show videos' : 'Hide videos'}
-            >
-              <div className="absolute inset-0 bg-[var(--theme-glass-hover)]/30 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-              <div className="relative">
-                {hideAllVideos ? <EyeOff size={14} /> : <Eye size={14} />}
-              </div>
-              <div className="absolute inset-0 rounded-lg border border-[var(--theme-glass-border)]/0 group-hover:border-[var(--theme-glass-border)]/50 transition-colors duration-300"></div>
-            </button>
-
-            {/* Clear All Slots Button (icon only) */}
-            <button
-              onClick={clearAllSlots}
-              className="group relative p-2 text-xs text-[var(--theme-text-secondary)] hover:text-red-400 transition-all duration-300 cursor-pointer opacity-30 hover:opacity-100"
-              title="Clear all slots"
-            >
-              <div className="absolute inset-0 bg-[var(--theme-glass-hover)]/30 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-              <div className="relative">
-                <ListX size={14} />
-              </div>
-              <div className="absolute inset-0 rounded-lg border border-[var(--theme-glass-border)]/0 group-hover:border-red-400/50 transition-colors duration-300"></div>
-            </button>
-          </div>
-        )}
+        
 
         {/* Players Grid - Dynamic columns with collapse */}
-        <div className={`relative overflow-hidden transition-all duration-500 ease-in-out ${
+        <div className={`relative overflow-hidden transition-all duration-200 ease-out ${
           isFullScreen ? 'fixed inset-0 flex items-center justify-center p-8 z-40' : ''
         } ${hideSlotsContent ? 'max-h-0 opacity-0' : 'max-h-[2000px] opacity-100'}`}>
-          <div className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 transition-all duration-500 ease-in-out ${
+          <div className={`flex gap-2 transition-all duration-300 ease-out ${
             isFullScreen ? 'w-full max-w-[95vw] h-auto mt-16' : ''
-          }`}>
+          }`} style={{ 
+            flexWrap: 'nowrap', 
+            overflowX: 'hidden' // Prevent horizontal scroll during animations
+          }}>
             {isInitializing ? (
               // Show skeleton loaders while initializing
-              Array.from({ length: 4 }).map((_, index) => (
+              Array.from({ length: visibleSlotCount }).map((_, index) => (
                 <SlotSkeleton key={`skeleton-${index}`} gridLayout={gridLayout} />
               ))
             ) : (
-              players.map((player, index) => {
-                const allSlotsOccupied = players.every(p => p.url || p.fileName)
-                return (
+              <>
+                {/* Render visible slots */}
+                {players.slice(0, visibleSlotCount).map((player, index) => {
+                  const allSlotsOccupied = players.every(p => p.url || p.fileName)
+                  const canHideSlot = visibleSlotCount > 2
+                  const hasAddButton = visibleSlotCount < 4
+                  const addButtonWidth = 100 // Width must match AddSlotButton width
+                  const gapWidth = 8 // gap-2 = 0.5rem = 8px
+                  const totalGaps = visibleSlotCount + (hasAddButton ? 1 : 0) - 1
+                  const totalGapWidth = totalGaps * gapWidth
+                  
+                  return (
+                    <div
+                      key={player.id}
+                      className={`flex-1 min-w-0 transition-all duration-300 ease-out ${
+                        slotsToHide.includes(player.id) 
+                          ? 'opacity-0 overflow-hidden' 
+                          : 'opacity-100 animate-in fade-in-0 slide-in-from-left-2'
+                      }`}
+                      style={{
+                        flexBasis: slotsToHide.includes(player.id)
+                          ? (visibleSlotCount === 4 ? `${addButtonWidth}px` : '0px') // 4→3: reserve button width; 3→2: collapse fully
+                          : hasAddButton
+                            ? `calc((100% - ${addButtonWidth}px - ${totalGapWidth}px) / ${visibleSlotCount})`
+                            : `calc((100% - ${totalGapWidth}px) / ${visibleSlotCount})`,
+                        minWidth: slotsToHide.includes(player.id)
+                          ? (visibleSlotCount === 4 ? `${addButtonWidth}px` : '0px')
+                          : '200px',
+                        animationDelay: slotsToHide.includes(player.id) ? '0ms' : `${index * 50}ms` // Stagger animation for smooth entrance
+                      }}
+                    >
+                      <MixerSlot
+                        player={player}
+                        hideAllVideos={hideAllVideos}
+                        recentUrls={recentUrls}
+                        showSuggestions={showSuggestions}
+                        onUpdateSlot={updateSlot}
+                        onClearSlot={clearSlot}
+                        onTogglePlay={togglePlay}
+                        onSetVolume={setVolume}
+                        onToggleLoop={toggleLoop}
+                        onSetPlaybackRate={setPlaybackRate}
+                        onSeekTo={seekTo}
+                        onReloadPlayer={handleReloadPlayer}
+                        onFileUpload={handleFileUpload}
+                        onOpenSlotPresetDialog={handleOpenSlotPresetDialog}
+                        onSetShowSuggestions={setShowSuggestions}
+                        onLoadPresetToSpecificSlot={loadPresetToSpecificSlot}
+                        onPlaylistNext={handlePlaylistNext}
+                        onPlaylistPrevious={handlePlaylistPrevious}
+                        onTogglePlaylistShuffle={togglePlaylistShuffle}
+                        playlistShuffle={playlistShuffle[player.id] || false}
+                        getYouTubeVideoId={getYouTubeVideoId}
+                        audioRefs={audioRefs}
+                        playerRefs={playerRefs}
+                        allSlotsOccupied={allSlotsOccupied}
+                        gridLayout={gridLayout}
+                        onHideSlot={handleHideSlot}
+                        canHideSlot={canHideSlot}
+                      />
+                    </div>
+                  )
+                })}
+                
+                {/* Add Slot Button - Show when less than 4 slots */}
+                {visibleSlotCount < 4 && (
                   <div
-                    key={player.id}
-                    className="transform transition-all duration-500 ease-in-out"
+                    className={`transition-opacity duration-300 ease-out flex-shrink-0 ${
+                      showAddButton 
+                        ? 'opacity-100' 
+                        : 'opacity-0'
+                    }`}
                     style={{
-                      animationDelay: `${index * 100}ms`,
-                      animation: 'fadeInUp 0.5s ease-out forwards'
+                      width: '100px', // Reduced width for add button
+                      minWidth: '100px'
                     }}
                   >
-                    <MixerSlot
-                      player={player}
-                      hideAllVideos={hideAllVideos}
-                      recentUrls={recentUrls}
-                      showSuggestions={showSuggestions}
-                      onUpdateSlot={updateSlot}
-                      onClearSlot={clearSlot}
-                      onTogglePlay={togglePlay}
-                      onSetVolume={setVolume}
-                      onToggleLoop={toggleLoop}
-                      onSetPlaybackRate={setPlaybackRate}
-                      onSeekTo={seekTo}
-                      onReloadPlayer={reloadPlayer}
-                      onFileUpload={handleFileUpload}
-                      onOpenSlotPresetDialog={handleOpenSlotPresetDialog}
-                      onSetShowSuggestions={setShowSuggestions}
-                      onLoadPresetToSpecificSlot={loadPresetToSpecificSlot}
-                      onPlaylistNext={handlePlaylistNext}
-                      onPlaylistPrevious={handlePlaylistPrevious}
-                      onTogglePlaylistShuffle={togglePlaylistShuffle}
-                      playlistShuffle={playlistShuffle[player.id] || false}
-                      getYouTubeVideoId={getYouTubeVideoId}
-                      audioRefs={audioRefs}
-                      playerRefs={playerRefs}
-                      allSlotsOccupied={allSlotsOccupied}
-                      gridLayout={gridLayout}
+                    <AddSlotButton
+                      onAddSlot={handleAddSlot}
+                      currentCount={visibleSlotCount}
+                      maxCount={4}
+                      onLoadPresetToAvailableSlot={loadPresetToAvailableSlot}
                     />
                   </div>
-                )
-              })
+                )}
+              </>
             )}
           </div>
         </div>
+
+      {/* Control Buttons - Moved below slots */}
+      {!isFullScreen && (
+        <div className="flex justify-center items-center gap-2 mt-3">
+          {/* Hide/Show Slots Button */}
+          <Tooltip content={hideSlotsContent ? 'Show slots content' : 'Hide slots content'}>
+            <button
+              onClick={() => setHideSlotsContent(prev => !prev)}
+              className={`group relative px-3 py-2 text-xs text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-all duration-150 ease-out font-mono cursor-pointer ${
+                hideSlotsContent ? 'opacity-30 hover:opacity-100' : 'opacity-30 hover:opacity-100'
+              }`}
+            >
+            <div className="absolute inset-0 bg-[var(--theme-glass-hover)]/30 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-150"></div>
+            <div className="relative flex items-center gap-2">
+              <div className={`transform transition-transform duration-150 ease-out ${hideSlotsContent ? 'rotate-180' : 'rotate-0'}`}>
+                <ChevronUp size={14} />
+              </div>
+              <span className="text-[10px] font-mono tracking-wider">
+                {hideSlotsContent ? 'SHOW SLOTS' : 'HIDE SLOTS'}
+              </span>
+            </div>
+            <div className="absolute inset-0 rounded-lg border border-[var(--theme-glass-border)]/0 group-hover:border-[var(--theme-glass-border)]/50 transition-colors duration-150"></div>
+            </button>
+          </Tooltip>
+
+          {/* Hide/Show Videos Button (icon only) */}
+          <Tooltip content={hideAllVideos ? 'Show videos' : 'Hide videos'}>
+            <button
+              onClick={() => setHideAllVideos(prev => !prev)}
+              className="group relative p-2 text-xs text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-all duration-300 cursor-pointer opacity-30 hover:opacity-100"
+            >
+            <div className="absolute inset-0 bg-[var(--theme-glass-hover)]/30 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
+            <div className="relative">
+              {hideAllVideos ? <EyeOff size={14} /> : <Eye size={14} />}
+            </div>
+            <div className="absolute inset-0 rounded-lg border border-[var(--theme-glass-border)]/0 group-hover:border-[var(--theme-glass-border)]/50 transition-colors duration-300"></div>
+            </button>
+          </Tooltip>
+
+          {/* Clear All Slots Button (icon only) */}
+          <Tooltip content="Clear all slots">
+            <button
+              onClick={clearAllSlots}
+              className="group relative p-2 text-xs text-[var(--theme-text-secondary)] hover:text-red-400 transition-all duration-300 cursor-pointer opacity-30 hover:opacity-100"
+            >
+            <div className="absolute inset-0 bg-[var(--theme-glass-hover)]/30 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
+            <div className="relative">
+              <ListX size={14} />
+            </div>
+            <div className="absolute inset-0 rounded-lg border border-[var(--theme-glass-border)]/0 group-hover:border-red-400/50 transition-colors duration-300"></div>
+            </button>
+          </Tooltip>
+        </div>
+      )}
 
         {/* Center Buttons - Only show when playing - Hidden in full screen */}
         {!isFullScreen && (
@@ -2024,15 +2643,6 @@ export default function YouTubeMixer() {
             >
               <div className="text-sm">💾</div>
               SAVE THE MIX
-            </button>
-            
-            <button
-              onClick={handleShareCurrentMix}
-              disabled={!players.some(p => p.url && p.type === 'youtube')}
-              className="flex items-center justify-center p-2 text-white/30 border border-white/20 rounded-sm hover:text-white/90 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-              title="Share current mix (works without saving)"
-            >
-              <Share2 size={18} />
             </button>
           </div>
         )}
@@ -2049,13 +2659,13 @@ export default function YouTubeMixer() {
             </div>
 
             <div className="flex justify-center items-center mt-4 gap-6 text-xs">
-              <Link 
-                href="/" 
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 text-theme-secondary hover:text-accent transition-colors font-mono cursor-pointer"
-                title="Home (New Tab)"
-              >
+              <Tooltip content="Home (New Tab)">
+                <Link 
+                  href="/" 
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2 text-theme-secondary hover:text-accent transition-colors font-mono cursor-pointer"
+                >
                 <TextButton
                   onClick={() => {}}
                   icon={<Home size={14} />}
@@ -2063,15 +2673,16 @@ export default function YouTubeMixer() {
                   size="medium"
                   className="hover:bg-transparent hover:border-transparent"
                 >
-                STUDIO
+                  STUDIO
                 </TextButton>
-              </Link>
-              <Link 
-                href="/donate" 
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Donate (New Tab)"
-              >
+                </Link>
+              </Tooltip>
+              <Tooltip content="Donate (New Tab)">
+                <Link 
+                  href="/donate" 
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
                 <TextButton
                   onClick={() => {}}
                   icon={<Coffee size={14} />}
@@ -2079,17 +2690,18 @@ export default function YouTubeMixer() {
                   size="medium"
                   className="hover:bg-transparent hover:border-transparent hover:text-accent"
                 >
-                DONATE
+                  DONATE
                 </TextButton>
-              </Link>
-              <Link 
-                href="/jaques-profile" 
-                target="_blank"
-                rel="noopener noreferrer"
-                type="button"
-                className="flex items-center gap-2 text-theme-secondary hover:text-theme hover:border-theme transition-colors duration-200 font-mono cursor-pointer"
-                title="Creator Profile (New Tab)"
-              >
+                </Link>
+              </Tooltip>
+              <Tooltip content="Creator Profile (New Tab)">
+                <Link 
+                  href="/jaques-profile" 
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  type="button"
+                  className="flex items-center gap-2 text-theme-secondary hover:text-theme hover:border-theme transition-colors duration-200 font-mono cursor-pointer"
+                >
                 <TextButton
                   onClick={() => {}}
                   icon={<UserCheck size={14} />}
@@ -2099,7 +2711,8 @@ export default function YouTubeMixer() {
                 >
                   CREATOR
                 </TextButton>
-              </Link>
+                </Link>
+              </Tooltip>
             </div>
 
             <div className="text-center pt-4">
@@ -2118,15 +2731,21 @@ export default function YouTubeMixer() {
           newMixName={newMixName}
           newMixDescription={newMixDescription}
           isPublicMix={isPublicMix}
+          isAnonymous={isAnonymous}
           loadingMixes={loadingMixes}
+          newMixEmoji={newMixEmoji}
           onSetNewMixName={setNewMixName}
           onSetNewMixDescription={setNewMixDescription}
           onSetIsPublicMix={setIsPublicMix}
+          onSetIsAnonymous={setIsAnonymous}
+          onSetNewMixEmoji={setNewMixEmoji}
           onHandleSaveMix={handleSaveMix}
           onClose={() => {
             setShowSaveDialog(false)
             setNewMixName('')
             setNewMixDescription('')
+            setNewMixEmoji('💿')
+            setIsAnonymous(false)
           }}
         />
 
@@ -2186,6 +2805,36 @@ export default function YouTubeMixer() {
         <KeyboardHelpDialog
           isOpen={showKeyboardHelp}
           onClose={() => setShowKeyboardHelp(false)}
+        />
+
+        {/* User Profile Dialog */}
+        <UserProfileDialog
+          isOpen={showUserProfile}
+          userId={selectedUserId}
+          userName={selectedUserName}
+          onClose={() => {
+            setShowUserProfile(false)
+            setIsLoadingProfile(false)
+          }}
+          onLoadMix={loadExploreMix}
+          profileCache={profileCache}
+          setProfileCache={setProfileCache}
+          isLoadingProfile={isLoadingProfile}
+          setIsLoadingProfile={setIsLoadingProfile}
+        />
+
+        {/* Edit Profile Dialog */}
+        <EditProfileDialog
+          isOpen={showEditProfileDialog}
+          currentProfile={currentProfile}
+          loading={isLoadingProfileEdit}
+          onHandleSave={handleUpdateProfile}
+          onClose={() => {
+            setShowEditProfileDialog(false)
+            setIsLoadingProfileEdit(false)
+          }}
+          userMixes={userMixes}
+          onLoadMix={loadUserMix}
         />
 
       </div>

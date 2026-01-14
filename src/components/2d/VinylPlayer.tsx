@@ -57,13 +57,17 @@ export default function VinylPlayer({
       <div 
         onClick={onToggle}
         title={vinylState.tooltip}
+        className="transform transition-all duration-300 ease-in-out hover:scale-105 active:scale-90"
       >
         <Disc3 
           size={33} 
-          className={`transition-all duration-300 hover:text-[var(--theme-accent)] ${
-            vinylState.spinning ? 'animate-spin' : ''
+          className={`transition-all duration-500 ease-in-out hover:text-[var(--theme-accent)] ${
+            vinylState.spinning ? 'animate-spin' : 'animate-bounce-subtle'
           } ${vinylState.color}`}
-          style={{ animationDuration: '2s' }}
+          style={{ 
+            animationDuration: vinylState.spinning ? '2s' : '1.5s',
+            animationTimingFunction: vinylState.spinning ? 'linear' : 'ease-in-out'
+          }}
         />
       </div>
     </div>

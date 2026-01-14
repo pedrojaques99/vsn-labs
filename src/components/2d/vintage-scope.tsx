@@ -156,6 +156,6 @@ export default function VintageScope({
 
 declare global {
   interface Window {
-    webkitAudioContext: typeof AudioContext
+    webkitAudioContext?: typeof AudioContext
   }
 }

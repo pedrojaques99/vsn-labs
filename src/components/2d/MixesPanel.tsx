@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronUp, Save, Heart, Share2, Trash2, Edit2, Check, X } from 'lucide-react'
 import { Mix } from '@/lib/supabase'
+import Tooltip from './Tooltip'
 
 interface MixesPanelProps {
   user: unknown
@@ -104,20 +105,22 @@ export default function MixesPanel({
                           autoFocus
                           maxLength={100}
                         />
-                        <button
-                          onClick={handleSaveEdit}
-                          className="text-green-400 hover:text-green-300 transition-colors p-1 cursor-pointer"
-                          title="Save"
-                        >
-                          <Check size={12} />
-                        </button>
-                        <button
-                          onClick={handleCancelEdit}
-                          className="text-red-400 hover:text-red-300 transition-colors p-1 cursor-pointer"
-                          title="Cancel"
-                        >
-                          <X size={12} />
-                        </button>
+                        <Tooltip content="Save" position="top">
+                          <button
+                            onClick={handleSaveEdit}
+                            className="text-green-400 hover:text-green-300 transition-colors p-1 cursor-pointer"
+                          >
+                            <Check size={12} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content="Cancel" position="top">
+                          <button
+                            onClick={handleCancelEdit}
+                            className="text-red-400 hover:text-red-300 transition-colors p-1 cursor-pointer"
+                          >
+                            <X size={12} />
+                          </button>
+                        </Tooltip>
                       </div>
                     ) : (
                       // View mode
@@ -132,37 +135,41 @@ export default function MixesPanel({
                           )}
                         </button>
                         {mix.is_owned && (
-                          <button
-                            onClick={() => handleStartEdit(mix)}
-                            className="text-theme-secondary hover:text-yellow-400 transition-colors p-1 cursor-pointer"
-                            title="Rename"
-                          >
-                            <Edit2 size={12} />
-                          </button>
+                          <Tooltip content="Rename" position="top">
+                            <button
+                              onClick={() => handleStartEdit(mix)}
+                              className="text-theme-secondary hover:text-yellow-400 transition-colors p-1 cursor-pointer"
+                            >
+                              <Edit2 size={12} />
+                            </button>
+                          </Tooltip>
                         )}
-                        <button
-                          onClick={() => onHandleShareMix(mix)}
+                        <Tooltip content="Share" position="top">
+                          <button
+                            onClick={() => onHandleShareMix(mix)}
                             className="text-theme-secondary hover:text-accent transition-colors p-1 cursor-pointer"
-                          title="Share"
-                        >
-                          <Share2 size={12} />
-                        </button>
+                          >
+                            <Share2 size={12} />
+                          </button>
+                        </Tooltip>
                         {mix.is_owned ? (
-                          <button
-                            onClick={() => onHandleDeleteMix(mix.id)}
-                            className="text-theme-secondary hover:text-red-400 transition-colors p-1 cursor-pointer"
-                            title="Delete"
-                          >
-                            <Trash2 size={12} />
-                          </button>
+                          <Tooltip content="Delete" position="top">
+                            <button
+                              onClick={() => onHandleDeleteMix(mix.id)}
+                              className="text-theme-secondary hover:text-red-400 transition-colors p-1 cursor-pointer"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </Tooltip>
                         ) : (
-                          <button
-                            onClick={() => onHandleLikeMix(mix.id)}
-                            className={`transition-colors p-1 cursor-pointer ${mix.is_liked ? 'text-red-400' : 'text-theme-secondary hover:text-red-400'}`}
-                            title={mix.is_liked ? 'Unlike' : 'Like'}
-                          >
-                            <Heart size={12} className={mix.is_liked ? 'fill-current' : ''} />
-                          </button>
+                          <Tooltip content={mix.is_liked ? 'Unlike' : 'Like'} position="top">
+                            <button
+                              onClick={() => onHandleLikeMix(mix.id)}
+                              className={`transition-colors p-1 cursor-pointer ${mix.is_liked ? 'text-[var(--theme-accent)]' : 'text-theme-secondary hover:text-[var(--theme-accent)]'}`}
+                            >
+                              <Heart size={12} className={mix.is_liked ? 'fill-current' : ''} />
+                            </button>
+                          </Tooltip>
                         )}
                       </>
                     )}

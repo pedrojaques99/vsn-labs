@@ -291,7 +291,7 @@ export function useThreeJS(config: ThreeJSConfig = {}): ThreeJSContext {
       window.removeEventListener('resize', handleResize)
       dispose()
     }
-  }) // No dependencies - run on every render to check mount ref
+  }, []) // Empty dependency array - run only once on mount
 
   return {
     scene: sceneRef.current,

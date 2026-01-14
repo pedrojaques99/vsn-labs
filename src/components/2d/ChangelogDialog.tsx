@@ -17,10 +17,10 @@ export default function ChangelogDialog({ isOpen, onClose }: ChangelogDialogProp
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
       <div className="relative w-full max-w-2xl max-h-[80vh] overflow-y-auto glass-theme-static rounded-lg shadow-2xl">
         {/* Header */}
-        <div className="sticky top-0 glass-theme-static backdrop-blur-sm border-b border-[var(--theme-glass-border)] p-6 flex items-center justify-between">
+        <div className="sticky top-0 bg-black z-10 border-b border-[var(--theme-glass-border)] p-6 flex items-center justify-between">
           <div>
             <h2 className="text-xl font-mono font-bold text-[var(--theme-text)]">CHANGELOG</h2>
-            <p className="text-sm text-[var(--theme-text-secondary)] mt-1">YouTube Mixer v0.2.3</p>
+            <p className="text-sm text-[var(--theme-text-secondary)] mt-1">YouTube Mixer v0.2.4</p>
           </div>
           <button
             onClick={onClose}
@@ -33,12 +33,66 @@ export default function ChangelogDialog({ isOpen, onClose }: ChangelogDialogProp
 
         {/* Content */}
         <div className="p-6 space-y-6">
-          {/* Version 0.2.3 */}
+          {/* Version 0.2.4 */}
           <div className="space-y-4">
             <div className="flex items-center gap-3">
               <div className="w-2 h-2 bg-cyan-400 rounded-full"></div>
-              <h3 className="text-lg font-mono font-bold text-cyan-400">v0.2.3 - UI/UX Refinements & Mobile Adaptations</h3>
+              <h3 className="text-lg font-mono font-bold text-cyan-400">v0.2.4 - Preset Management & Database Fixes</h3>
               <span className="text-xs text-[var(--theme-text-secondary)] glass-theme px-2 py-1 rounded">LATEST</span>
+            </div>
+            
+            <div className="ml-5 space-y-3">
+              <div>
+                <h4 className="text-sm font-mono font-semibold text-[var(--theme-text)] mb-2">🎛️ Preset Editing Improvements</h4>
+                <ul className="text-sm text-[var(--theme-text)] space-y-1 ml-4 opacity-90">
+                  <li>• Dialog-based preset editing with focus mode (similar to SlotPresetDialog)</li>
+                  <li>• Visual consistency: User presets now match default presets in size and appearance</li>
+                  <li>• Icon picker with consistent glass-theme styling throughout</li>
+                  <li>• Improved icon selection UX with hover states and visual feedback</li>
+                  <li>• Keyboard shortcuts: Enter to save, Escape to cancel</li>
+                </ul>
+              </div>
+
+              <div>
+                <h4 className="text-sm font-mono font-semibold text-[var(--theme-text)] mb-2">🔧 Database & Backend Fixes</h4>
+                <ul className="text-sm text-[var(--theme-text)] space-y-1 ml-4 opacity-90">
+                  <li>• Fixed icon column selection in getUserMixes query for liked mixes</li>
+                  <li>• Added icon field migration script for Supabase</li>
+                  <li>• Improved icon handling with case-insensitive matching</li>
+                  <li>• Icon now properly persists after selection and saving</li>
+                  <li>• Enhanced error handling for missing database columns</li>
+                </ul>
+              </div>
+
+              <div>
+                <h4 className="text-sm font-mono font-semibold text-[var(--theme-text)] mb-2">🎨 UI Consistency</h4>
+                <ul className="text-sm text-[var(--theme-text)] space-y-1 ml-4 opacity-90">
+                  <li>• Standardized PresetButton usage across all preset types</li>
+                  <li>• Uniform icon sizing (20px) for all presets</li>
+                  <li>• Consistent glass-theme styling in icon picker</li>
+                  <li>• Better visual hierarchy in preset panels</li>
+                  <li>• Improved hover states and transitions</li>
+                </ul>
+              </div>
+
+              <div>
+                <h4 className="text-sm font-mono font-semibold text-[var(--theme-text)] mb-2">⚡ Technical Enhancements</h4>
+                <ul className="text-sm text-[var(--theme-text)] space-y-1 ml-4 opacity-90">
+                  <li>• Created EditPresetDialog component for modal-based editing</li>
+                  <li>• Refactored PresetPanel to remove inline editing logic</li>
+                  <li>• Improved type safety with better icon handling</li>
+                  <li>• Optimized preset icon lookup with fallback handling</li>
+                  <li>• Better separation of concerns in preset management</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          {/* Version 0.2.3 */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-2 h-2 bg-purple-400 rounded-full"></div>
+              <h3 className="text-lg font-mono font-bold text-purple-400">v0.2.3 - UI/UX Refinements & Mobile Adaptations</h3>
             </div>
             
             <div className="ml-5 space-y-3">

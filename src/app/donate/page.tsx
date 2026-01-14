@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { Copy, Check } from 'lucide-react'
 import Link from 'next/link'
+import Tooltip from '@/components/2d/Tooltip'
 
 export default function DonatePage() {
   const [copiedField, setCopiedField] = useState<string | null>(null)
@@ -113,17 +114,18 @@ export default function DonatePage() {
                     <code className="flex-1 text-xs text-white/80 break-all">
                       {method.address}
                     </code>
-                    <button
-                      onClick={() => copyToClipboard(method.address, method.id)}
-                      className="flex-shrink-0 p-2 hover:bg-white/10 rounded transition-colors"
-                      title="Copy to clipboard"
-                    >
-                      {copiedField === method.id ? (
-                        <Check size={16} className="text-green-400" />
-                      ) : (
-                        <Copy size={16} className="text-white/60" />
-                      )}
-                    </button>
+                    <Tooltip content="Copy to clipboard">
+                      <button
+                        onClick={() => copyToClipboard(method.address, method.id)}
+                        className="flex-shrink-0 p-2 hover:bg-white/10 rounded transition-colors"
+                      >
+                        {copiedField === method.id ? (
+                          <Check size={16} className="text-green-400" />
+                        ) : (
+                          <Copy size={16} className="text-white/60" />
+                        )}
+                      </button>
+                    </Tooltip>
                   </div>
                   {copiedField === method.id && (
                     <div className="text-xs text-green-400 text-center">
@@ -186,15 +188,16 @@ export default function DonatePage() {
             >
               ← HOME
             </Link>
-            <a 
-              href="/youtube-mixer" 
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-white/60 hover:text-cyan-400 transition-colors font-mono"
-              title="YouTube Mixer Tool (New Tab)"
-            >
-              TOOLS →
-            </a>
+            <Tooltip content="YouTube Mixer Tool (New Tab)">
+              <a 
+                href="/youtube-mixer" 
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-white/60 hover:text-cyan-400 transition-colors font-mono"
+              >
+                TOOLS →
+              </a>
+            </Tooltip>
           </div>
 
           <div className="text-xs text-white/30 font-mono pt-4 border-t border-white/10">

@@ -1,10 +1,11 @@
 'use client'
 
 import React, { useState } from 'react'
-import { Play, Pause, RotateCcw, X, Upload, Heart, RotateCw, SkipBack, SkipForward, Shuffle, ClipboardPaste, Link2, ExternalLink, Disc3 } from 'lucide-react'
+import { Play, Pause, RotateCcw, X, Upload, Heart, RotateCw, SkipBack, SkipForward, Shuffle, ClipboardPaste, Link2, ExternalLink, Disc3, Youtube } from 'lucide-react'
 import { MasterButton, VolumeSlider } from '@/components/shared'
 import MiniSpectrum from '@/components/2d/MiniSpectrum'
 import { formatTime } from '@/lib/timeUtils'
+import Tooltip from './Tooltip'
 
 import { MediaPlayer } from '@/contexts/MixerContext'
 
@@ -24,7 +25,7 @@ interface MixerSlotProps {
   onFileUpload: (slotId: string, file: File) => void
   onOpenSlotPresetDialog: (slotId: string) => void
   onSetShowSuggestions: (suggestions: { [key: string]: boolean }) => void
-  onLoadPresetToSpecificSlot: (slotId: string, url: string) => void
+  onLoadPresetToSpecificSlot: (slotId: string, url: string, shouldLoop?: boolean) => void
   onPlaylistNext: (playerId: string) => void
   onPlaylistPrevious: (playerId: string) => void
   onTogglePlaylistShuffle: (playerId: string) => void
@@ -34,6 +35,8 @@ interface MixerSlotProps {
   playerRefs: React.MutableRefObject<{ [key: string]: unknown }>
   allSlotsOccupied: boolean
   gridLayout: 1 | 2 | 4
+  onHideSlot?: (slotId: string) => void
+  canHideSlot?: boolean
 }
 
 // formatTime is now imported from @/lib/timeUtils
@@ -63,14 +66,17 @@ export default function MixerSlot({
   audioRefs,
   playerRefs,
   allSlotsOccupied,
-  gridLayout
+  gridLayout,
+  onHideSlot,
+  canHideSlot = false
 }: MixerSlotProps) {
   // Drop state for visual feedback
   const [isDragOver, setIsDragOver] = useState(false)
   const [isHovered, setIsHovered] = useState(false)
   const [isSeeking, setIsSeeking] = useState(false)
   const urlInputRef = React.useRef<HTMLInputElement | null>(null)
-  
+  const playbackRates = [0.75, 0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5]
+
   // Button size based on grid layout
   const buttonSize = gridLayout === 4 ? 'small' : 'small'
   const iconSize = gridLayout === 4 ? 10 : 14
@@ -91,7 +97,28 @@ export default function MixerSlot({
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault()
     setIsDragOver(false)
-    const url = e.dataTransfer.getData('text/plain')
+    
+    // Try to read JSON data first (for presets with loop info)
+    let url: string | null = null
+    let shouldLoop = false
+    
+    try {
+      const jsonData = e.dataTransfer.getData('application/json')
+      if (jsonData) {
+        const parsed = JSON.parse(jsonData)
+        url = parsed.url || null
+        shouldLoop = parsed.shouldLoop === true
+      }
+    } catch {
+      // Fallback to text/plain for backwards compatibility
+      url = e.dataTransfer.getData('text/plain') || null
+    }
+    
+    // If still no URL, try text/plain as final fallback
+    if (!url) {
+      url = e.dataTransfer.getData('text/plain') || null
+    }
+    
     if (url) {
       // Check if this slot is already occupied
       if (player.url || player.fileName) {
@@ -103,7 +130,7 @@ export default function MixerSlot({
       }
       // Small delay to ensure player stops before loading new content
       setTimeout(() => {
-        onLoadPresetToSpecificSlot(player.id, url)
+        onLoadPresetToSpecificSlot(player.id, url!, shouldLoop)
       }, 100)
     }
   }
@@ -117,8 +144,9 @@ export default function MixerSlot({
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={`
-          relative border rounded-sm glass-theme overflow-hidden transition-all duration-300
+          relative border rounded-lg glass-theme overflow-hidden transition-all duration-150 ease-out
           h-full min-h-[250px] sm:min-h-[300px] lg:min-h-[350px] flex flex-col
+          p-3 group
           ${isDragOver 
             ? 'border-[var(--theme-accent)] bg-[var(--theme-accent)]/5 scale-105 shadow-lg shadow-[var(--theme-accent)]/20' 
             : player.isPlaying
@@ -130,19 +158,19 @@ export default function MixerSlot({
       >
       {/* Playing State Gradient Background */}
       {player.isPlaying && (
-        <div className="absolute inset-0 bg-gradient-to-br from-[var(--theme-accent)]/8 via-[var(--theme-accent)]/4 to-transparent animate-pulse-slow pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-br from-[var(--theme-accent)]/8 via-[var(--theme-accent)]/4 to-transparent animate-pulse pointer-events-none rounded-lg transition-opacity duration-200" />
       )}
 
       {/* Playing State Border Glow */}
       {player.isPlaying && (
-        <div className="absolute inset-0 rounded-sm border border-[var(--theme-accent)]/30 animate-pulse-slow pointer-events-none" />
+        <div className="absolute inset-0 rounded-lg border border-[var(--theme-accent)]/30 animate-pulse pointer-events-none transition-opacity duration-200" />
       )}
 
       {/* Drop Indicator Overlay */}
       {isDragOver && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--theme-accent)]/20 backdrop-blur-sm">
-          <div className="text-center">
-            <div className="text-2xl mb-2">📥</div>
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-[var(--theme-accent)]/20 backdrop-blur-sm rounded-lg animate-in fade-in-0 zoom-in-95 duration-150">
+          <div className="text-center animate-in slide-in-from-top-2 fade-in-0 duration-200">
+            <div className="text-2xl mb-2 animate-bounce">📥</div>
             <div className="text-[var(--theme-accent)] font-mono text-sm font-bold">
               DROP HERE
             </div>
@@ -154,7 +182,7 @@ export default function MixerSlot({
       )}
 
       {/* URL Input Header */}
-      <div className={`p-3 border-b transition-colors duration-200 relative z-10 ${
+      <div className={`p-2 border-b transition-all duration-150 ease-out relative z-10 rounded-t-md ${
         player.isPlaying 
           ? 'border-[var(--theme-accent)]/20 bg-[var(--theme-accent)]/1' 
           : 'border-[var(--theme-glass-border)]'
@@ -192,7 +220,7 @@ export default function MixerSlot({
                   }
                 }}
                 placeholder={allSlotsOccupied && !player.url && !player.fileName ? "All slots occupied" : "YouTube URL or Playlist..."}
-                className={`w-full px-3 py-2 text-xs glass-input text-[var(--theme-text)] placeholder-[var(--theme-text-secondary)] focus:border-[var(--theme-accent)] focus:outline-none ${
+                className={`w-full px-3 py-2 text-xs glass-input rounded-md text-[var(--theme-text)] placeholder-[var(--theme-text-secondary)] focus:border-[var(--theme-accent)] focus:outline-none ${
                   allSlotsOccupied && !player.url && !player.fileName ? 'opacity-50 cursor-not-allowed' : ''
                 }`}
                 disabled={player.type === 'audio' || (allSlotsOccupied && !player.url && !player.fileName)}
@@ -204,9 +232,9 @@ export default function MixerSlot({
               {showSuggestions[player.id] && recentUrls.length > 0 && (
                 <div 
                   data-suggestions
-                  className="absolute top-full left-0 right-0 mt-1 max-h-40 overflow-y-auto w-96 min-w-full"
+                  className="absolute top-full left-0 right-0 mt-1 max-h-40 overflow-y-auto w-96 min-w-full animate-in slide-in-from-top-2 fade-in-0 duration-150"
                 >
-                  <div className="glass-theme-static rounded-sm border border-[var(--theme-glass-border)] shadow-lg">
+                  <div className="glass-theme-static rounded-md border border-[var(--theme-glass-border)] shadow-lg">
                     <div className="p-2 text-xs text-[var(--theme-text-secondary)] border-b border-[var(--theme-glass-border)] bg-[var(--theme-glass-hover)]">
                       Recent URLs:
                     </div>
@@ -220,7 +248,7 @@ export default function MixerSlot({
                             onUpdateSlot(player.id, recentItem.url)
                             onSetShowSuggestions({})
                           }}
-                          className="w-full px-3 py-2 text-left text-xs text-[var(--theme-text)] hover:bg-[var(--theme-glass-hover)] transition-colors border-b border-[var(--theme-glass-border)] last:border-b-0"
+                          className="w-full px-3 py-2 text-left text-xs text-[var(--theme-text)] hover:bg-[var(--theme-glass-hover)] transition-all duration-100 ease-out border-b border-[var(--theme-glass-border)] last:border-b-0 hover:scale-[1.02]"
                         >
                           <div className="truncate font-medium flex items-center gap-1" title={recentItem.title}>
                             {isPlaylist ? (
@@ -259,6 +287,21 @@ export default function MixerSlot({
               )}
 
 
+              {/* YouTube Button - Only show when no content is loaded AND not playing */}
+              {!player.url && !player.fileName && !player.isPlaying && (
+                <MasterButton
+                  onClick={() => {
+                    // Open YouTube in a new tab
+                    window.open('https://www.youtube.com', '_blank')
+                  }}
+                  icon={<Youtube size={14} />}
+                  title="Open YouTube"
+                  variant="default"
+                  size="small"
+                  className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-accent)]"
+                />
+              )}
+
               {/* MP3 Upload - Only show when no audio file is loaded AND not playing */}
               {!player.fileName && !player.isPlaying && (
                 <>
@@ -272,14 +315,27 @@ export default function MixerSlot({
                     className="hidden"
                     id={`file-${player.id}`}
                   />
-                  <label
-                    htmlFor={`file-${player.id}`}
-                    className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-accent)] transition-colors p-2 cursor-pointer"
+                  <MasterButton
+                    onClick={() => document.getElementById(`file-${player.id}`)?.click()}
+                    icon={<Upload size={14} />}
                     title="Upload Audio"
-                  >
-                    <Upload size={14} />
-                  </label>
+                    variant="default"
+                    size="small"
+                    className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-accent)]"
+                  />
                 </>
+              )}
+
+              {/* Hide Slot Button - Only show for empty slots when can hide */}
+              {canHideSlot && onHideSlot && !player.url && !player.fileName && (
+                <MasterButton
+                  onClick={() => onHideSlot(player.id)}
+                  icon={<X size={14} />}
+                  title="Hide slot"
+                  variant="default"
+                  size="small"
+                  className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-accent)]"
+                />
               )}
               
               {(player.url || player.fileName) && (
@@ -318,10 +374,11 @@ export default function MixerSlot({
                     <MasterButton
                       onClick={() => {
                         const currentRate = player.playbackRate || 1
-                        const nextRate = currentRate === 0.75 ? 1 : currentRate === 1 ? 1.25 : 0.75
-                        onSetPlaybackRate(player.id, nextRate)
+                        const currentIndex = playbackRates.findIndex((rate) => Math.abs(rate - currentRate) < 0.01)
+                        const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % playbackRates.length : playbackRates.indexOf(1)
+                        onSetPlaybackRate(player.id, playbackRates[nextIndex])
                       }}
-                      icon={<span className="text-[10px] font-mono font-bold">{(player.playbackRate || 1)}x</span>}
+                      icon={<span className="text-[10px] font-mono font-bold">{Number((player.playbackRate || 1).toFixed(2)).toString()}x</span>}
                       title={`Speed: ${player.playbackRate || 1}x - Click to cycle`}
                       variant="default"
                       size="small"
@@ -353,51 +410,39 @@ export default function MixerSlot({
 
       {/* Empty State CTA - show when slot is empty - Full height overlay */}
       {!isDragOver && !player.url && !player.fileName && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-[var(--theme-text-secondary)] min-h-[250px] pt-16 pointer-events-none">
+        <div 
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-[var(--theme-text-secondary)] min-h-[300px] pt-16 cursor-pointer animate-in fade-in-0 duration-200"
+          onClick={async () => {
+            urlInputRef.current?.focus()
+            try {
+              const text = await navigator.clipboard?.readText?.()
+              if (text) {
+                onUpdateSlot(player.id, text)
+              }
+            } catch (_) {
+              // ignore clipboard errors; focusing input is enough
+            }
+          }}
+        >
           <div className="flex items-center gap-2 opacity-80">
-            <Disc3 size={14} className="sm:w-5 sm:h-5 hover:scale-110 hover:text-[var(--theme-accent)] transition-transform duration-200" />
+            <Disc3 size={14} className="sm:w-5 sm:h-5 hover:scale-110 hover:text-[var(--theme-accent)] transition-all duration-150 ease-out" />
           </div>
-          <div className="flex items-center gap-1 mt-2">
-            <button
-              onClick={async () => {
-                urlInputRef.current?.focus()
-                try {
-                  const text = await navigator.clipboard?.readText?.()
-                  if (text) {
-                    onUpdateSlot(player.id, text)
-                  }
-                } catch (_) {
-                  // ignore clipboard errors; focusing input is enough
-                }
-              }}
-              className="px-4 py-2 rounded-sm border border-[var(--theme-glass-border)] bg-[var(--theme-glass-hover)]/60 hover:bg-[var(--theme-accent)]/10 text-[var(--theme-text)] text-xs transition-colors flex items-center gap-1 pointer-events-auto cursor-pointer"
-              title="Paste from clipboard"
-            >
-              <ClipboardPaste size={12} />
-            </button>
-            <button
-              onClick={() => window.open('https://youtube.com', '_blank')}
-              className="px-4 py-2 rounded-sm border border-[var(--theme-glass-border)] bg-[var(--theme-glass-hover)]/60 hover:bg-[var(--theme-accent)]/10 text-[var(--theme-text)] text-xs transition-colors flex items-center gap-1 pointer-events-auto cursor-pointer"
-              title="Open YouTube"
-            >
-              <Play size={12} />
-            </button>
-          </div>
-          <div className={`text-[10px] transition-opacity duration-200 w-[80%] text-center ${isHovered ? 'opacity-70' : 'opacity-0'}`}>
-            Drop or paste here a YouTube link / Preset or a .mp3 file
+          
+          <div className={`text-[10px] transition-all duration-150 ease-out w-[80%] text-center ${isHovered ? 'opacity-70 scale-105' : 'opacity-0 scale-95'}`}>
+            Click to add YouTube link / Preset or .mp3 file
           </div>
         </div>
       )}
 
       {/* Video Player - Only show when there's content */}
       {!isDragOver && (player.url || player.fileName) && (
-        <div className={`${hideAllVideos ? 'h-0 overflow-hidden' : 'h-32 sm:h-40 lg:h-48'} transition-all duration-300 relative`}>
-          <div id={player.id} className="w-full h-full" />
+        <div className={`${hideAllVideos ? 'h-0 overflow-hidden' : 'h-32 sm:h-40 lg:h-48'} transition-all duration-200 ease-out relative rounded-md overflow-hidden animate-in fade-in-0 duration-200`}>
+          <div id={player.id} className="w-full h-full rounded-md overflow-hidden" />
           
         
         {/* Playlist Navigation Overlay - Only show for playlists on hover */}
         {player.isPlaylist && isHovered && !hideAllVideos && (
-          <div className="absolute inset-0 flex items-center justify-between px-2 pb-3 transition-all duration-200 pointer-events-none">
+          <div className="absolute inset-0 flex items-center justify-between px-2 pb-3 transition-all duration-150 ease-out pointer-events-none animate-in fade-in-0 duration-150">
             <MasterButton
               onClick={() => onPlaylistPrevious(player.id)}
               icon={<SkipBack size={12} />}
@@ -433,16 +478,12 @@ export default function MixerSlot({
 
       {/* Controls - Only show when there's content */}
       {!isDragOver && (player.url || player.fileName) && (
-        <div className="p-3 space-y-3 flex-1 flex flex-col justify-end relative">
-        {/* Timecode Bar */}
+        <div className="p-2 space-y-3 flex-1 flex flex-col justify-end relative rounded-b-md">
+        {/* Timecode Bar - Always rendered, opacity controlled by hover */}
         {(player.url || player.fileName) && player.duration && (
-          <div className="space-y-0.5">
-            {/* Labels - Only show when seeking or hovering */}
-            <div className={`flex items-center justify-between text-[10px] text-[var(--theme-text-secondary)] font-mono transition-all duration-200 leading-none ${
-              (isSeeking || isHovered) 
-                ? 'opacity-100 translate-y-0' 
-                : 'opacity-0 -translate-y-1 pointer-events-none'
-            }`}>
+          <div className={`space-y-0.5 transition-all duration-150 ease-out ${isHovered ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1 pointer-events-none'}`}>
+            {/* Labels - Show current time and duration */}
+            <div className="flex items-center justify-between text-[10px] text-[var(--theme-text-secondary)] font-mono leading-none">
               <span>{formatTime(player.currentTime || 0)}</span>
               <span>{formatTime(player.duration)}</span>
             </div>
@@ -455,7 +496,7 @@ export default function MixerSlot({
               onMouseDown={() => setIsSeeking(true)}
               onMouseUp={() => setIsSeeking(false)}
               onMouseLeave={() => setIsSeeking(false)}
-              className="w-full h-1 rounded-sm appearance-none cursor-pointer slider"
+              className="w-full h-1 rounded-full appearance-none cursor-pointer slider"
               style={{
                 background: `linear-gradient(to right, var(--theme-accent) 0%, var(--theme-accent) ${((player.currentTime || 0) / player.duration) * 100}%, var(--theme-glass-border) ${((player.currentTime || 0) / player.duration) * 100}%, var(--theme-glass-border) 100%)`
               }}
@@ -464,7 +505,7 @@ export default function MixerSlot({
         )}
 
         {/* Control Buttons */}
-        <div className={`flex items-center w-full ${gridLayout === 4 ? 'gap-0.5' : 'gap-1'}`}>
+        <div className={`flex items-center w-full transition-all duration-150 ease-out ${gridLayout === 4 ? 'gap-0.5' : 'gap-1'}`}>
           {/* Playlist Navigation - Only show for playlists */}
           {player.isPlaylist && (
             <>
@@ -479,14 +520,16 @@ export default function MixerSlot({
             </>
           )}
 
-          <MasterButton
-            onClick={() => onTogglePlay(player.id)}
-            icon={player.isPlaying ? <Pause size={iconSize} /> : <Play size={iconSize} />}
-            title={player.isPlaying ? 'Pause' : 'Play'}
-            variant="default"
-            size={buttonSize}
-            className={gridLayout === 4 ? buttonPadding : ''}
-          />
+          <Tooltip content={player.isPlaying ? 'Pause' : 'Play'}>
+            <MasterButton
+              onClick={() => onTogglePlay(player.id)}
+              icon={player.isPlaying ? <Pause size={iconSize} /> : <Play size={iconSize} />}
+              variant="default"
+              size={buttonSize}
+              className={gridLayout === 4 ? buttonPadding : ''}
+              title=""
+            />
+          </Tooltip>
 
           {/* Playlist Navigation - Only show for playlists */}
           {player.isPlaylist && (

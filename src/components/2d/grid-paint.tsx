@@ -1,6 +1,7 @@
 'use client'
 
 import { useRef, useEffect, useState, useCallback } from 'react'
+import { useCanvasExport } from '@/hooks'
 
 interface GridPaintProps {
   gridSize?: number
@@ -116,6 +117,9 @@ export function GridPaint({
   // Zoom state (replaces resolution)
   const [zoom, setZoom] = useState(100) // percentage
   const currentCellSize = (30 * zoom) / 100 // Base cell size of 30px
+
+  // Export functionality
+  const { exportCanvasAsPNG } = useCanvasExport()
 
   const getCellFromPoint = useCallback((x: number, y: number): [number, number] => {
     const canvas = canvasRef.current
@@ -741,6 +745,20 @@ export function GridPaint({
     setShowControls(prev => !prev)
   }, [])
 
+  // Função para exportar canvas como PNG
+  const handleExportPNG = useCallback(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    const timestamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-')
+    const filename = `grid-paint-${timestamp}.png`
+
+    exportCanvasAsPNG(canvas, {
+      filename,
+      backgroundColor: canvasBackgroundColor
+    })
+  }, [exportCanvasAsPNG, canvasBackgroundColor])
+
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-gray-100">
       {/* Fullscreen Canvas */}
@@ -931,6 +949,12 @@ export function GridPaint({
               className="px-3 py-1 bg-red-500 text-white font-mono text-xs hover:bg-red-600 transition-colors rounded"
             >
               CLEAR
+            </button>
+            <button
+              onClick={handleExportPNG}
+              className="px-3 py-1 bg-green-500 text-white font-mono text-xs hover:bg-green-600 transition-colors rounded"
+            >
+              EXPORT PNG
             </button>
           </div>
           

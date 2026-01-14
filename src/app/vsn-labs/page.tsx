@@ -1,5 +1,40 @@
 import Link from 'next/link'
 import { ParticleGlitch } from '@/components/2d'
+import { Metadata } from 'next'
+
+export const metadata: Metadata = {
+  title: "VSN Labs - Experimental Interactive Effects",
+  description: "Explore experimental interactive visual effects including ASCII art, particle systems, audio visualizers, and creative technology tools.",
+  keywords: [
+    "experimental effects", "interactive visuals", "ASCII art", "particle systems",
+    "audio visualizer", "wave effects", "glitch effects", "3d globe", "polar grid",
+    "grid paint", "retro visualizers", "visant labs", "creative tools"
+  ],
+  openGraph: {
+    title: "VSN Labs - Experimental Interactive Effects",
+    description: "Explore experimental interactive visual effects and creative technology tools.",
+    type: "website",
+    url: "https://vsn-labs.vercel.app/vsn-labs",
+    siteName: "Visant Labs®",
+    images: [
+      {
+        url: "https://vsn-labs.vercel.app/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "VSN Labs - Experimental Interactive Effects"
+      }
+    ]
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "VSN Labs - Experimental Interactive Effects",
+    description: "Explore experimental interactive visual effects and creative technology tools.",
+    images: ["https://vsn-labs.vercel.app/og-image.png"]
+  },
+  alternates: {
+    canonical: "https://vsn-labs.vercel.app/vsn-labs"
+  }
+}
 
 const effects = [
   { path: '/ascii-wave', label: 'ASCII', icon: 'ascii' },

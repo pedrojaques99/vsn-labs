@@ -318,86 +318,131 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Salvar tema no Supabase
   const saveThemeToSupabase = useCallback(async () => {
-    if (!supabase) return
+    if (!supabase) {
+      console.error('❌ [THEME] Supabase client not available')
+      return
+    }
     
     try {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) return
+      const { data: { user }, error: authError } = await supabase.auth.getUser()
+      
+      if (authError) {
+        console.error('❌ [THEME] Auth error:', authError)
+        return
+      }
+      
+      if (!user) {
+        console.log('❌ [THEME] No user authenticated, cannot save theme')
+        return
+      }
 
-      const { error } = await supabase.rpc('update_user_theme', {
-        p_theme_id: currentTheme.id,
-        p_custom_background_color: currentTheme.id === 'custom' ? currentTheme.colors.background : null,
-        p_custom_accent_color: currentTheme.id === 'custom' ? currentTheme.colors.accent : null,
-        p_is_light_mode: isLightMode
+      // Check if colors are different from the default preset colors
+      const defaultTheme = themes.find(t => t.id === currentTheme.id) || defaultThemes[0]
+      const hasCustomColors = currentTheme.colors.background !== defaultTheme.colors.background || 
+                             currentTheme.colors.accent !== defaultTheme.colors.accent
+      
+      // Determine theme_id: use 'custom' if colors are modified, otherwise use the preset ID
+      const themeId = hasCustomColors ? 'custom' : currentTheme.id
+      
+      console.log('🎨 [THEME] Saving theme for user:', user.id)
+      console.log('🎨 [THEME] Theme data:', {
+        theme_id: themeId,
+        custom_background_color: hasCustomColors ? currentTheme.colors.background : null,
+        custom_accent_color: hasCustomColors ? currentTheme.colors.accent : null,
+        is_light_mode: isLightMode,
+        has_custom_colors: hasCustomColors,
+        original_theme_id: currentTheme.id
       })
 
+      // Use upsert instead of RPC to ensure profile exists
+      const { error } = await supabase
+        .from('profiles')
+        .upsert({
+          id: user.id,
+          theme_id: themeId,
+          custom_background_color: hasCustomColors ? currentTheme.colors.background : null,
+          custom_accent_color: hasCustomColors ? currentTheme.colors.accent : null,
+          is_light_mode: isLightMode,
+          updated_at: new Date().toISOString()
+        })
+
       if (error) {
-        console.error('Error saving theme to Supabase:', error)
+        console.error('❌ [THEME] Error saving theme to Supabase:', error)
+        console.error('❌ [THEME] Error details:', {
+          code: error.code,
+          message: error.message,
+          details: error.details,
+          hint: error.hint
+        })
+      } else {
+        console.log('✅ [THEME] Theme saved successfully')
       }
     } catch (error) {
-      console.error('Error saving theme to Supabase:', error)
+      console.error('❌ [THEME] Error saving theme to Supabase:', error)
     }
-  }, [currentTheme, isLightMode])
+  }, [currentTheme, isLightMode, themes])
 
   // Carregar tema do Supabase
   const loadThemeFromSupabase = useCallback(async () => {
     if (!supabase) {
-      console.log('Supabase client not available')
+      console.log('🎨 [THEME] Supabase client not available')
       return
     }
     
     try {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) {
-        console.log('No user authenticated, skipping theme load')
+        console.log('🎨 [THEME] No user authenticated, skipping theme load')
         return
       }
 
-      console.log('Loading theme for user:', user.id)
+      console.log('🎨 [THEME] Loading theme for user:', user.id)
       
-      // Try RPC function first, fallback to direct query
-      let data = null
-        const error = null
+      // Use direct query instead of RPC (more reliable)
+      // Don't use .single() to avoid errors when profile doesn't exist
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('theme_id, custom_background_color, custom_accent_color, is_light_mode')
+        .eq('id', user.id)
+        .maybeSingle()
       
-      try {
-        const rpcResult = await supabase.rpc('get_user_theme')
-        if (rpcResult.error) {
-          console.warn('RPC function failed, trying direct query:', rpcResult.error.message)
-          throw rpcResult.error
-        }
-        data = rpcResult.data
-      } catch (rpcError) {
-        console.log('Falling back to direct query...')
-        // Fallback to direct query
-        const queryResult = await supabase
-          .from('profiles')
-          .select('theme_id, custom_background_color, custom_accent_color, is_light_mode')
-          .eq('id', user.id)
-          .single()
-        
-        if (queryResult.error) {
-          console.error('Error loading theme from Supabase:', {
-            error: queryResult.error,
-            message: queryResult.error.message,
-            details: queryResult.error.details,
-            hint: queryResult.error.hint,
-            code: queryResult.error.code
-          })
-          return
-        }
-        
-        data = queryResult.data ? [queryResult.data] : []
+      if (error) {
+        console.error('❌ [THEME] Error loading theme:', error)
+        return
       }
 
-      console.log('Theme data loaded:', data)
+      // If no profile exists yet, create one with default theme
+      if (!data) {
+        console.log('🎨 [THEME] No profile found, creating default profile')
+        
+        // Create profile with default theme (dark-cyan)
+        const { error: insertError } = await supabase
+          .from('profiles')
+          .insert({
+            id: user.id,
+            theme_id: 'dark-cyan',
+            custom_background_color: null,
+            custom_accent_color: null,
+            is_light_mode: false
+          })
+        
+        if (insertError) {
+          console.error('❌ [THEME] Error creating profile:', insertError)
+        } else {
+          console.log('✅ [THEME] Profile created successfully')
+        }
+        return
+      }
 
-      if (data && data.length > 0) {
-        const themeData = data[0]
-        console.log('Applying theme data:', themeData)
+      console.log('📊 [THEME] Theme data loaded:', data)
+
+      if (data) {
+        const themeData = data
+        console.log('🎨 [THEME] Applying theme data:', themeData)
         
         if (themeData.theme_id === 'custom' && themeData.custom_background_color && themeData.custom_accent_color) {
           // Carregar tema customizado
-          console.log('Loading custom theme')
+          console.log('🎨 [THEME] Loading custom theme')
           const textColor = getTextColor(themeData.custom_background_color)
           const isDarkBackground = textColor === '#ffffff'
           
@@ -427,7 +472,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         } else {
           // Carregar tema padrão
           const theme = themes.find(t => t.id === themeData.theme_id) || defaultThemes[0]
-          console.log('Loading preset theme:', theme.id)
+          console.log('🎨 [THEME] Loading preset theme:', theme.id)
           setCurrentTheme(theme)
           setIsLightMode(themeData.is_light_mode)
           
@@ -436,12 +481,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           localStorage.setItem('youtube-mixer-light-mode', themeData.is_light_mode.toString())
         }
       } else {
-        console.log('No theme data found, using default theme')
+        console.log('🎨 [THEME] No theme data found, using default theme')
       }
     } catch (error) {
       console.error('Error loading theme from Supabase:', error)
     }
-  }, [themes])
+  }, [themes, currentTheme, isLightMode])
 
   const value: ThemeContextType = {
     currentTheme,

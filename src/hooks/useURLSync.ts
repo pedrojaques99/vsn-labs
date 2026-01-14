@@ -6,7 +6,7 @@ import { extractMixIdentifier } from '@/lib/utils'
 
 interface UseURLSyncOptions {
   isYouTubeAPILoaded: boolean
-  loadMix: (mix: Mix, options?: { incrementPlays?: boolean }) => Promise<void>
+  loadMix: (mix: Mix, options?: { incrementPlays?: boolean; autoplay?: boolean }) => Promise<void>
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void
 }
 
@@ -51,8 +51,8 @@ export const useURLSync = (options?: UseURLSyncOptions) => {
           return // Will retry when API is loaded
         }
 
-        // Load the mix
-        await options.loadMix(mixData, { incrementPlays: true })
+        // Load the mix with autoplay option
+        await options.loadMix(mixData, { incrementPlays: true, autoplay })
         setHasLoadedFromURL(true)
       } else {
         console.log('❌ [URL_SYNC] Mix not found or not public')
@@ -64,14 +64,14 @@ export const useURLSync = (options?: UseURLSyncOptions) => {
     } finally {
       setIsLoadingFromURL(false)
     }
-  }, [options, hasLoadedFromURL])
+  }, [options?.isYouTubeAPILoaded, options?.loadMix, options?.showToast, hasLoadedFromURL])
 
   // Load mix when component mounts and YouTube API is ready
   useEffect(() => {
     if (options?.isYouTubeAPILoaded && !hasLoadedFromURL) {
       loadMixFromURL()
     }
-  }, [options?.isYouTubeAPILoaded, loadMixFromURL, hasLoadedFromURL])
+  }, [options?.isYouTubeAPILoaded, hasLoadedFromURL]) // Removed loadMixFromURL from dependencies
 
   return {
     isLoadingFromURL,

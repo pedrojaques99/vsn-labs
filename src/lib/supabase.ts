@@ -42,8 +42,8 @@ export interface Mix {
   id: string
   user_id: string
   name: string
-  slug?: string // URL-friendly identifier
-  description?: string
+  slug: string | null
+  description?: string | null
   config: {
     players: Array<{
       id: string
@@ -62,17 +62,22 @@ export interface Mix {
     }>
     globalVolume: number
     isSlotPreset?: boolean
+    presetCategory?: 'textures' | 'loops' | 'user-presets'
   }
   is_public: boolean
+  is_anonymous?: boolean
   likes_count: number
   plays_count: number
+  comments_count?: number
   icon?: string // Lucide icon name for mix thumbnail
+  emoji?: string // Custom emoji shown alongside the mix
   created_at: string
   updated_at: string
   is_liked?: boolean
   is_owned?: boolean
   profiles?: {
     name: string
+    avatar_url?: string | null
   }
 }
 
@@ -83,10 +88,41 @@ export interface MixLike {
   created_at: string
 }
 
+export interface Comment {
+  id: string
+  user_id: string
+  mix_id: string
+  parent_comment_id?: string | null
+  content: string
+  likes_count: number
+  created_at: string
+  updated_at: string
+  is_liked?: boolean
+  profiles?: {
+    name: string
+    avatar_url?: string | null
+  }
+}
+
+export interface CommentLike {
+  id: string
+  user_id: string
+  comment_id: string
+  created_at: string
+}
+
 // Serviços do banco de dados
 export const mixService = {
   // Salvar novo mix
-  async saveMix(name: string, config: Record<string, unknown>, isPublic = false, description?: string, icon?: string) {
+  async saveMix(
+    name: string,
+    config: Record<string, unknown>,
+    isPublic = false,
+    description?: string,
+    icon?: string,
+    isAnonymous = false,
+    emoji?: string
+  ) {
     if (!supabase) throw new Error('Supabase não configurado')
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) throw new Error('User not authenticated')
@@ -111,8 +147,12 @@ export const mixService = {
         slug: uniqueSlug,
         description: description?.trim(),
         config,
+        icon: icon?.trim() || null,
+        emoji: (emoji && emoji.trim()) || '💿',
         is_public: isPublic,
-        icon: icon?.trim()
+        is_anonymous: isAnonymous,
+        likes_count: 0,
+        plays_count: 0
       })
       .select()
       .single()
@@ -138,21 +178,10 @@ export const mixService = {
       if (ownError) throw ownError
 
       // Buscar mixes curtidos pelo usuário
+      // Use * to select all fields to avoid issues with missing columns
       const { data: likedMixes, error: likedError } = await supabase
         .from('mix_likes')
-        .select(`
-          mixes!inner (
-            id,
-            user_id,
-            name,
-            description,
-            config,
-            is_public,
-            likes_count,
-            created_at,
-            updated_at
-          )
-        `)
+        .select('mixes!inner (*)')
         .eq('user_id', user.id)
 
       if (likedError) throw likedError
@@ -396,7 +425,7 @@ export const mixService = {
   },
 
   // Atualizar mix
-  async updateMix(mixId: string, updates: Partial<Pick<Mix, 'name' | 'description' | 'config' | 'is_public' | 'icon'>>) {
+  async updateMix(mixId: string, updates: Partial<Pick<Mix, 'name' | 'description' | 'config' | 'is_public' | 'icon' | 'emoji'>>) {
     if (!supabase) throw new Error('Supabase não configurado')
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) throw new Error('User not authenticated')
@@ -405,6 +434,7 @@ export const mixService = {
       .from('mixes')
       .update({
         ...updates,
+        emoji: updates.emoji ? updates.emoji.trim() : updates.emoji,
         updated_at: new Date().toISOString()
       })
       .eq('id', mixId)
@@ -424,6 +454,136 @@ export const mixService = {
       .rpc('increment_plays', { mix_id: mixId })
 
     if (error) throw error
+  },
+
+  // Buscar comentários de um mix
+  async getComments(mixId: string): Promise<Comment[]> {
+    if (!supabase) throw new Error('Supabase não configurado')
+    
+    const { data: { user } } = await supabase.auth.getUser()
+    
+    // Buscar comentários
+    const { data: commentsData, error: commentsError } = await supabase
+      .from('mix_comments')
+      .select('*')
+      .eq('mix_id', mixId)
+      .order('created_at', { ascending: true })
+
+    if (commentsError) throw commentsError
+
+    if (!commentsData || commentsData.length === 0) {
+      return []
+    }
+
+    // Buscar perfis dos usuários
+    const userIds = commentsData.map(c => c.user_id)
+    const { data: profilesData } = await supabase
+      .from('profiles')
+      .select('id, name, avatar_url')
+      .in('id', userIds)
+
+    // Buscar likes do usuário atual (se estiver logado)
+    let userLikes: string[] = []
+    if (user) {
+      const commentIds = commentsData.map(c => c.id)
+      const { data: likesData } = await supabase
+        .from('comment_likes')
+        .select('comment_id')
+        .eq('user_id', user.id)
+        .in('comment_id', commentIds)
+      
+      userLikes = likesData?.map(like => like.comment_id) || []
+    }
+
+    // Combinar dados
+    return commentsData.map(comment => ({
+      ...comment,
+      profiles: profilesData?.find(p => p.id === comment.user_id) || null,
+      is_liked: userLikes.includes(comment.id)
+    }))
+  },
+
+  // Criar comentário
+  async createComment(mixId: string, content: string, parentCommentId?: string | null): Promise<Comment> {
+    if (!supabase) throw new Error('Supabase não configurado')
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) throw new Error('User not authenticated')
+
+    const { data, error } = await supabase
+      .from('mix_comments')
+      .insert({
+        user_id: user.id,
+        mix_id: mixId,
+        parent_comment_id: parentCommentId || null,
+        content: content.trim()
+      })
+      .select()
+      .single()
+
+    if (error) throw error
+
+    // Buscar perfil do usuário
+    const { data: profileData } = await supabase
+      .from('profiles')
+      .select('id, name, avatar_url')
+      .eq('id', user.id)
+      .single()
+
+    return {
+      ...data,
+      profiles: profileData || null,
+      is_liked: false
+    }
+  },
+
+  // Deletar comentário
+  async deleteComment(commentId: string) {
+    if (!supabase) throw new Error('Supabase não configurado')
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) throw new Error('User not authenticated')
+
+    const { error } = await supabase
+      .from('mix_comments')
+      .delete()
+      .eq('id', commentId)
+      .eq('user_id', user.id) // Só pode deletar próprios comentários
+
+    if (error) throw error
+  },
+
+  // Toggle like em um comentário
+  async toggleCommentLike(commentId: string): Promise<boolean> {
+    if (!supabase) throw new Error('Supabase não configurado')
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) throw new Error('User not authenticated')
+
+    // Verificar se já deu like
+    const { data: existingLike } = await supabase
+      .from('comment_likes')
+      .select('id')
+      .eq('user_id', user.id)
+      .eq('comment_id', commentId)
+      .single()
+
+    if (existingLike) {
+      // Remover like
+      const { error: deleteError } = await supabase
+        .from('comment_likes')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('comment_id', commentId)
+
+      if (deleteError) throw deleteError
+      return false
+    } else {
+      // Adicionar like
+      const { error: insertError } = await supabase
+        .from('comment_likes')
+        .insert({ user_id: user.id, comment_id: commentId })
+
+      if (insertError) throw insertError
+      return true
+    }
   }
 }
 
@@ -587,4 +747,50 @@ export const useAuth = () => {
   }, [])
 
   return { user, loading, signOut: authService.signOut }
+}
+
+// Serviços de perfil
+export const profileService = {
+  // Buscar perfil do usuário atual
+  async getCurrentProfile() {
+    if (!supabase) throw new Error('Supabase não configurado')
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) throw new Error('User not authenticated')
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('name, avatar_url, bio, twitter_url, instagram_url, youtube_url, website_url')
+      .eq('id', user.id)
+      .single()
+
+    if (error) throw error
+    return data
+  },
+
+  // Atualizar perfil do usuário atual
+  async updateProfile(updates: {
+    name?: string | null
+    avatar_url?: string | null
+    bio?: string | null
+    twitter_url?: string | null
+    instagram_url?: string | null
+    youtube_url?: string | null
+    website_url?: string | null
+  }) {
+    if (!supabase) throw new Error('Supabase não configurado')
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) throw new Error('User not authenticated')
+
+    const { error } = await supabase.rpc('update_user_profile', {
+      p_name: updates.name || null,
+      p_avatar_url: updates.avatar_url || null,
+      p_bio: updates.bio || null,
+      p_twitter_url: updates.twitter_url || null,
+      p_instagram_url: updates.instagram_url || null,
+      p_youtube_url: updates.youtube_url || null,
+      p_website_url: updates.website_url || null
+    })
+
+    if (error) throw error
+  }
 }

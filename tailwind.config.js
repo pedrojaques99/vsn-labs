@@ -14,6 +14,7 @@ module.exports = {
       animation: {
         'wave': 'wave 2s ease-in-out infinite',
         'pulse-slow': 'pulse-slow 3s ease-in-out infinite',
+        'bounce-subtle': 'bounce-subtle 1.5s ease-in-out infinite',
       },
       keyframes: {
         wave: {
@@ -23,6 +24,12 @@ module.exports = {
         'pulse-slow': {
           '0%, 100%': { opacity: '0.3' },
           '50%': { opacity: '0.6' },
+        },
+        'bounce-subtle': {
+          '0%, 100%': { transform: 'translateY(0) scale(1)' },
+          '25%': { transform: 'translateY(-2px) scale(1.02)' },
+          '50%': { transform: 'translateY(0) scale(1)' },
+          '75%': { transform: 'translateY(-1px) scale(1.01)' },
         }
       }
     },

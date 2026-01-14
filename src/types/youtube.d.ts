@@ -7,6 +7,7 @@ export interface YouTubePlayer {
   getPlayerState: () => number
   getCurrentTime: () => number
   getDuration: () => number
+  getIframe?: () => HTMLIFrameElement
   destroy: () => void
   playVideoAt?: (index: number) => void
   getPlaylistIndex?: () => number

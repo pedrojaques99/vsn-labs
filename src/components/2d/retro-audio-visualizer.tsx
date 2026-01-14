@@ -218,6 +218,6 @@ export default function RetroAudioVisualizer({
 // Global types for Web Audio API
 declare global {
   interface Window {
-    webkitAudioContext: typeof AudioContext
+    webkitAudioContext?: typeof AudioContext
   }
 }

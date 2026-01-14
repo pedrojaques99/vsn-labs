@@ -1,46 +1,47 @@
 'use client'
 
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useRef } from 'react'
 
 interface Toast {
   id: string
   message: string
   type: 'success' | 'error' | 'info'
-  timeout?: NodeJS.Timeout
 }
 
 export const useToast = () => {
   const [toasts, setToasts] = useState<Toast[]>([])
+  const timeoutsRef = useRef<Map<string, NodeJS.Timeout>>(new Map())
 
   const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
     const id = Math.random().toString(36).substr(2, 9)
+    
+    // Create the toast object
+    const newToast: Toast = { id, message, type }
+    
+    // Add toast to state
+    setToasts(prev => [...prev, newToast])
+    
+    // Set up auto-removal timeout
     const timeout = setTimeout(() => {
       setToasts(prev => prev.filter(toast => toast.id !== id))
+      timeoutsRef.current.delete(id)
     }, 3000) // 3 seconds
 
-    setToasts(prev => [...prev, { id, message, type, timeout }])
+    // Store timeout reference
+    timeoutsRef.current.set(id, timeout)
   }, [])
 
   const removeToast = useCallback((id: string) => {
-    setToasts(prev => {
-      const toast = prev.find(t => t.id === id)
-      if (toast?.timeout) {
-        clearTimeout(toast.timeout)
-      }
-      return prev.filter(toast => toast.id !== id)
-    })
-  }, [])
-
-  // Cleanup timeouts on unmount
-  useEffect(() => {
-    return () => {
-      toasts.forEach(toast => {
-        if (toast.timeout) {
-          clearTimeout(toast.timeout)
-        }
-      })
+    // Clear timeout if it exists
+    const timeout = timeoutsRef.current.get(id)
+    if (timeout) {
+      clearTimeout(timeout)
+      timeoutsRef.current.delete(id)
     }
-  }, [toasts])
+
+    // Remove toast from state
+    setToasts(prev => prev.filter(toast => toast.id !== id))
+  }, [])
 
   return {
     toasts,

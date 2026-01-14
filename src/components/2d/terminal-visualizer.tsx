@@ -149,6 +149,6 @@ export default function TerminalVisualizer({
 
 declare global {
   interface Window {
-    webkitAudioContext: typeof AudioContext
+    webkitAudioContext?: typeof AudioContext
   }
 }

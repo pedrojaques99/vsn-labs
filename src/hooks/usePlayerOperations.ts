@@ -98,12 +98,12 @@ export const usePlayerOperations = ({
           width: '100%',
           videoId: player.videoId,
           playerVars: {
-            autoplay: 1,
+            autoplay: 1, // Enable autoplay - will be handled by browser policies
             controls: 0, // Hide native YouTube controls
             disablekb: 1, // Disable keyboard controls
             fs: 0, // Hide fullscreen button
             modestbranding: 1,
-            rel: 1, // Show related videos from any channel when video ends
+            rel: 0, // Hide related videos
             iv_load_policy: 3, // Hide video annotations
             cc_load_policy: 0, // Hide closed captions
             playsinline: 1,
@@ -121,26 +121,54 @@ export const usePlayerOperations = ({
           },
           events: {
             onReady: (event: { target: YouTubePlayer }) => {
+              console.log(`YouTube player ${player.id} is ready`)
               playerRefs.current[player.id] = event.target as YouTubePlayer
-              event.target.setVolume(player.volume)
               
-              // Get video duration when ready - try multiple times as it might not be available immediately
-              const getDurationWithRetry = (retryCount = 0) => {
-                const duration = (event.target as unknown as { getDuration: () => number }).getDuration()
-                if (duration && duration > 0) {
-                  setPlayers(prev => 
-                    prev.map(p => 
-                      p.id === player.id ? { ...p, duration } : p
+              // Wait a bit before making API calls to ensure player is fully ready
+              setTimeout(() => {
+                try {
+                  event.target.setVolume(player.volume)
+                  
+                  // Apply playback rate if set
+                  if (player.playbackRate && player.playbackRate !== 1) {
+                    const youtubePlayer = event.target as unknown as { setPlaybackRate?: (rate: number) => void }
+                    if (youtubePlayer.setPlaybackRate) {
+                      youtubePlayer.setPlaybackRate(player.playbackRate)
+                    }
+                  }
+                  
+                  // Get video duration when ready - try multiple times as it might not be available immediately
+                  const getDurationWithRetry = (retryCount = 0) => {
+                    const duration = (event.target as unknown as { getDuration: () => number }).getDuration()
+                    if (duration && duration > 0) {
+                      setPlayers(prev => 
+                        prev.map(p => 
+                          p.id === player.id ? { ...p, duration } : p
+                        )
+                      )
+                    } else if (retryCount < 5) {
+                      // Retry getting duration after a short delay
+                      setTimeout(() => getDurationWithRetry(retryCount + 1), 500)
+                    }
+                  }
+                  getDurationWithRetry()
+                  
+                  // Always try to play - let browser handle autoplay policies
+                  try {
+                    event.target.playVideo()
+                  } catch (error) {
+                    console.log(`Autoplay prevented for player ${player.id}:`, error)
+                    // Mark as ready but not playing - user will need to click to start
+                    setPlayers(prev => 
+                      prev.map(p => 
+                        p.id === player.id ? { ...p, isPlaying: false } : p
+                      )
                     )
-                  )
-                } else if (retryCount < 5) {
-                  // Retry getting duration after a short delay
-                  setTimeout(() => getDurationWithRetry(retryCount + 1), 500)
+                  }
+                } catch (error) {
+                  console.warn(`Error in onReady for player ${player.id}:`, error)
                 }
-              }
-              getDurationWithRetry()
-              
-              event.target.playVideo() // Always autoplay
+              }, 200) // Wait 200ms before making API calls
             },
             onStateChange: (event: { data: number; target: { seekTo: (seconds: number) => void; playVideo: () => void } }) => {
               const playerState = event.data
@@ -157,22 +185,26 @@ export const usePlayerOperations = ({
                   )
                 )
               } else if (playerState === window.YT.PlayerState.ENDED) {
-                // Video ended - check if should loop or play related
-                const currentPlayer = players.find(p => p.id === player.id)
-                if (currentPlayer?.isLooping) {
-                  // If looping is enabled, restart the video
-                  event.target.seekTo(0)
-                  event.target.playVideo()
-                } else {
-                  // Mark as not playing
-                  setPlayers(prev => 
-                    prev.map(p => 
+                // Video ended - check if should loop
+                setPlayers(prev => {
+                  const currentPlayer = prev.find(p => p.id === player.id)
+                  if (currentPlayer?.isLooping) {
+                    // If looping is enabled, restart the video
+                    setTimeout(() => {
+                      event.target.seekTo(0)
+                      event.target.playVideo()
+                    }, 100)
+                    // Keep isPlaying true for looped videos
+                    return prev.map(p => 
+                      p.id === player.id ? { ...p, isPlaying: true } : p
+                    )
+                  } else {
+                    // Mark as not playing
+                    return prev.map(p => 
                       p.id === player.id ? { ...p, isPlaying: false } : p
                     )
-                  )
-                  // YouTube will automatically show related videos overlay
-                  // User can click to play next related video
-                }
+                  }
+                })
               }
             }
           }
@@ -222,7 +254,7 @@ export const usePlayerOperations = ({
                 disablekb: 1,
                 fs: 0,
                 modestbranding: 1,
-                rel: 1, // Show related videos from any channel when video ends
+                rel: 0, // Hide related videos
                 iv_load_policy: 3,
                 cc_load_policy: 0,
                 playsinline: 1,
@@ -290,6 +322,14 @@ export const usePlayerOperations = ({
             playerRefs.current[player.id] = event.target as YouTubePlayer
             event.target.setVolume(player.volume)
             
+            // Apply playback rate if set
+            if (player.playbackRate && player.playbackRate !== 1) {
+              const youtubePlayer = event.target as unknown as { setPlaybackRate?: (rate: number) => void }
+              if (youtubePlayer.setPlaybackRate) {
+                youtubePlayer.setPlaybackRate(player.playbackRate)
+              }
+            }
+            
             // Get video duration when ready - try multiple times as it might not be available immediately
             const getDurationWithRetry = (retryCount = 0) => {
               const duration = (event.target as unknown as { getDuration: () => number }).getDuration()
@@ -306,7 +346,18 @@ export const usePlayerOperations = ({
             }
             getDurationWithRetry()
             
-            event.target.playVideo() // Always autoplay
+            // Always try to play - let browser handle autoplay policies
+            try {
+              event.target.playVideo()
+            } catch (error) {
+              console.log(`Autoplay prevented for playlist player ${player.id}:`, error)
+              // Mark as ready but not playing - user will need to click to start
+              setPlayers(prev => 
+                prev.map(p => 
+                  p.id === player.id ? { ...p, isPlaying: false } : p
+                )
+              )
+            }
           },
           onStateChange: (event: { data: number; target: { seekTo: (seconds: number) => void; playVideo: () => void } }) => {
             const playerState = event.data
@@ -341,8 +392,10 @@ export const usePlayerOperations = ({
   }, [playerRefs, setPlayers, isYouTubeAPILoaded, showToast])
 
   // Update slot
-  const updateSlot = useCallback(async (slotId: string, url: string) => {
+  const updateSlot = useCallback(async (slotId: string, url: string, shouldLoop: boolean = false) => {
+    console.log('🔄 [UPDATE_SLOT] Called with:', slotId, url)
     if (!url.trim()) {
+      console.log('🔄 [UPDATE_SLOT] Empty URL, clearing slot')
       // Clear only the specific slot without affecting others
       clearPlayerRefs(slotId)
       setPlayers(prev => {
@@ -370,10 +423,13 @@ export const usePlayerOperations = ({
       return
     }
 
+    console.log('🔄 [UPDATE_SLOT] Validating YouTube URL:', url)
     if (!isValidYouTubeUrl(url)) {
+      console.log('🔄 [UPDATE_SLOT] Invalid YouTube URL:', url)
       showToast('Please enter a valid YouTube URL', 'error')
       return
     }
+    console.log('🔄 [UPDATE_SLOT] Valid YouTube URL, proceeding...')
 
     if (!isApiReady(isYouTubeAPILoaded, showToast as (message: string, type?: string) => void)) {
       return
@@ -417,7 +473,7 @@ export const usePlayerOperations = ({
         fileName: undefined,
         title: `Slot ${slotId.split('-')[1]}`,
         volume: 50,
-        isLooping: false
+        isLooping: shouldLoop
       }
 
       setPlayers(prev => {
@@ -432,7 +488,8 @@ export const usePlayerOperations = ({
             isPlaylist: true,
             isPlaying: true, 
             type: 'youtube' as const, 
-            fileName: undefined 
+            fileName: undefined,
+            isLooping: shouldLoop
           } : p
         )
         return updated
@@ -461,12 +518,12 @@ export const usePlayerOperations = ({
         fileName: undefined,
         title: `Slot ${slotId.split('-')[1]}`,
         volume: 50,
-        isLooping: false
+        isLooping: shouldLoop
       }
 
       setPlayers(prev => {
         const updated = prev.map(p => 
-          p.id === slotId ? { ...p, url, videoId, isPlaying: true, type: 'youtube' as const, fileName: undefined, videoTitle } : p
+          p.id === slotId ? { ...p, url, videoId, isPlaying: true, type: 'youtube' as const, fileName: undefined, videoTitle, isLooping: shouldLoop } : p
         )
         return updated
       })

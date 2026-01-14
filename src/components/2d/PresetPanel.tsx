@@ -1,9 +1,10 @@
 'use client'
 
-import { useState } from 'react'
-import { ChevronDown, ChevronUp, Heart, CloudRain, Snowflake, Bird, Disc, Flame, Edit2, Check, X, Bug, Radio, Cog, Shuffle } from 'lucide-react'
+import { useState, useEffect, useRef } from 'react'
+import { ChevronDown, ChevronUp, Heart, CloudRain, Snowflake, Bird, Disc, Flame, Edit2, Check, X, Bug, Radio, Cog, Shuffle, Library, Waves, Baby, Wind, Droplets, List, AudioLines, Music, Zap, Star, Moon, Sun, Sparkles, Palette, Image, Film, Headphones, Mic, Volume2, Gamepad2, Coffee, Pizza, IceCream, Gift, Crown, Trophy, Rocket, Car, Plane, Bike, Ship, Trees, Flower, Leaf, Mountain, Drum, Globe, Fish, Building2, type LucideIcon } from 'lucide-react'
 import { PresetButton } from '@/components/shared'
 import { Mix } from '@/lib/supabase'
+import EditPresetDialog from './EditPresetDialog'
 
 
 interface PresetPanelProps {
@@ -11,9 +12,12 @@ interface PresetPanelProps {
   userMixes: Mix[]
   favoritosCollapsed: boolean
   onSetFavoritosCollapsed: (collapsed: boolean) => void
-  onLoadPresetToAvailableSlot: (url: string) => void
+  onLoadPresetToAvailableSlot: (url: string, shouldLoop?: boolean) => void
+  onTogglePreset?: (url: string) => void
   onHandleRenameMix: (mixId: string, newName: string) => void
   onHandleDeleteMix: (mixId: string) => void
+  onHandleUpdatePresetCategory: (mixId: string, category: 'textures' | 'loops' | 'user-presets') => void
+  onHandleUpdatePresetIcon: (mixId: string, icon: string) => void
   onLoadRandomMix?: () => void
   activePlayers?: Array<{ url: string; isPlaying: boolean }>
 }
@@ -24,35 +28,152 @@ export default function PresetPanel({
   favoritosCollapsed,
   onSetFavoritosCollapsed,
   onLoadPresetToAvailableSlot,
+  onTogglePreset,
   onHandleRenameMix,
   onHandleDeleteMix,
+  onHandleUpdatePresetCategory,
+  onHandleUpdatePresetIcon,
   onLoadRandomMix,
   activePlayers = []
 }: PresetPanelProps) {
-  const [editingPresetId, setEditingPresetId] = useState<string | null>(null)
-  const [editName, setEditName] = useState('')
+  const [editingPreset, setEditingPreset] = useState<Mix | null>(null)
+  const [draggedPresetId, setDraggedPresetId] = useState<string | null>(null)
+  const [dragOverCategory, setDragOverCategory] = useState<'textures' | 'loops' | 'user-presets' | null>(null)
 
-  const handleStartEdit = (preset: Mix) => {
-    setEditingPresetId(preset.id)
-    setEditName(preset.name)
+  // Available icons for presets
+  const availableIcons: Array<{ name: string; component: LucideIcon }> = [
+    { name: 'Heart', component: Heart },
+    { name: 'Music', component: Music },
+    { name: 'Zap', component: Zap },
+    { name: 'Star', component: Star },
+    { name: 'Moon', component: Moon },
+    { name: 'Sun', component: Sun },
+    { name: 'Sparkles', component: Sparkles },
+    { name: 'CloudRain', component: CloudRain },
+    { name: 'Snowflake', component: Snowflake },
+    { name: 'Bird', component: Bird },
+    { name: 'Disc', component: Disc },
+    { name: 'Flame', component: Flame },
+    { name: 'Bug', component: Bug },
+    { name: 'Radio', component: Radio },
+    { name: 'Cog', component: Cog },
+    { name: 'Library', component: Library },
+    { name: 'Waves', component: Waves },
+    { name: 'Baby', component: Baby },
+    { name: 'Wind', component: Wind },
+    { name: 'Droplets', component: Droplets },
+    { name: 'List', component: List },
+    { name: 'AudioLines', component: AudioLines },
+    { name: 'Headphones', component: Headphones },
+    { name: 'Mic', component: Mic },
+    { name: 'Volume2', component: Volume2 },
+    { name: 'Gamepad2', component: Gamepad2 },
+    { name: 'Coffee', component: Coffee },
+    { name: 'Pizza', component: Pizza },
+    { name: 'IceCream', component: IceCream },
+    { name: 'Gift', component: Gift },
+    { name: 'Crown', component: Crown },
+    { name: 'Trophy', component: Trophy },
+    { name: 'Rocket', component: Rocket },
+    { name: 'Car', component: Car },
+    { name: 'Plane', component: Plane },
+    { name: 'Bike', component: Bike },
+    { name: 'Ship', component: Ship },
+    { name: 'Trees', component: Trees },
+    { name: 'Flower', component: Flower },
+    { name: 'Leaf', component: Leaf },
+    { name: 'Mountain', component: Mountain },
+    { name: 'Image', component: Image },
+    { name: 'Film', component: Film },
+    { name: 'Palette', component: Palette }
+  ]
+
+  // Helper to get icon component by name (case-insensitive, trims whitespace)
+  const getIconByName = (iconName: string | undefined | null): LucideIcon => {
+    if (!iconName || !iconName.trim()) return Heart
+    const normalizedName = iconName.trim()
+    // Try exact match first
+    let icon = availableIcons.find(i => i.name === normalizedName)
+    // If not found, try case-insensitive match
+    if (!icon) {
+      icon = availableIcons.find(i => i.name.toLowerCase() === normalizedName.toLowerCase())
+    }
+    return icon ? icon.component : Heart
   }
 
-  const handleSaveEdit = () => {
-    if (editingPresetId && editName.trim()) {
-      onHandleRenameMix(editingPresetId, editName.trim())
-      setEditingPresetId(null)
-      setEditName('')
+  const handleStartEdit = (preset: Mix) => {
+    setEditingPreset(preset)
+  }
+
+  const handleSaveEdit = (mixId: string, name: string, icon: string) => {
+    onHandleRenameMix(mixId, name)
+    
+    // Always update icon to ensure it's saved
+    const preset = userMixes.find(m => m.id === mixId)
+    if (preset) {
+      // Update icon even if it appears unchanged, to ensure consistency
+      onHandleUpdatePresetIcon(mixId, icon)
     }
   }
 
-  const handleCancelEdit = () => {
-    setEditingPresetId(null)
-    setEditName('')
+  const handleCloseEditDialog = () => {
+    setEditingPreset(null)
   }
 
   // Check if a preset is currently playing
   const isPresetPlaying = (url: string) => {
     return activePlayers.some(player => player.url === url && player.isPlaying)
+  }
+
+
+  // Weather presets - separated for visual emphasis
+  const weatherPresets = [
+    { name: 'Rain', url: 'https://www.youtube.com/watch?v=M-Q2Extc6z8', icon: CloudRain },
+    { name: 'Snow', url: 'https://www.youtube.com/watch?v=WoFKSR6ed2Q&t', icon: Snowflake },
+    { name: 'Birds', url: 'https://www.youtube.com/watch?v=EwgVwlcWn4Y', icon: Bird },
+    { name: 'Storm', url: 'https://www.youtube.com/watch?v=FfVaHQXI-TQ&t', icon: CloudRain },	
+    { name: 'Vinyl', url: 'https://www.youtube.com/watch?v=DUhdSWsapuA', icon: Disc },
+    { name: 'Fire', url: 'https://www.youtube.com/watch?v=mSX3OyW9Rao', icon: Flame },
+    { name: 'Makita', url: 'https://www.youtube.com/watch?v=BFl_AvhXsOE&ab', icon: Cog },
+    { name: 'Cricket', url: 'https://www.youtube.com/watch?v=3u2FkPfIwBc', icon: Bug },
+    { name: 'Radio', url: 'https://www.youtube.com/watch?v=gm7z_27oraI&t', icon: Radio },
+    { name: 'Library', url: 'https://www.youtube.com/watch?v=4vIQON2fDWM', icon: Library },
+    { name: 'Sea', url: 'https://www.youtube.com/watch?v=JekUNGo-RVk', icon: Waves },
+    { name: 'Kids', url: 'https://www.youtube.com/watch?v=bGIDRa4lRuU', icon: Baby },
+    { name: 'Noise', url: 'https://www.youtube.com/watch?v=AmR6MGnAYc0', icon: AudioLines },
+    { name: 'Lake', url: 'https://www.youtube.com/watch?v=SgEQrUIKJ6Y', icon: Bird },
+    { name: 'Wind', url: 'https://www.youtube.com/watch?v=7uKvdJ8A9lw', icon: Wind },
+    { name: 'City', url: 'https://www.youtube.com/watch?v=T5d8bzcMbeQ', icon: Building2 }
+  ]
+
+  // Drum loops - automatically load with loop enabled
+  const drumLoops = [
+    { name: '175 BPM', url: 'https://www.youtube.com/watch?v=2nn_VWbFzKE', icon: Drum },
+    { name: '152 BPM', url: 'https://www.youtube.com/watch?v=Uw6V_i6ZYqI', icon: Drum },
+    { name: '80 BPM', url: 'https://www.youtube.com/watch?v=49ttJ4W6R60', icon: Drum },
+    { name: '67 BPM', url: 'https://www.youtube.com/watch?v=G4EBjnhy9aM', icon: Drum },
+    { name: 'voltmix', url: 'https://www.youtube.com/watch?v=whw1PxFkaos', icon: Drum }
+  ]
+
+  // Other preset links
+  const environmentPresets = [
+    { name: 'Oregon', url: 'https://www.youtube.com/watch?v=nZ3wV6Z68Vk', icon: Trees },
+    { name: 'Deep', url: 'https://www.youtube.com/watch?v=rmOzpR0AchA&t', icon: Waves },
+    { name: 'Swamp', url: 'https://www.youtube.com/watch?v=2pv3g5SVcfc&t', icon: Droplets },
+    { name: 'Brazil', url: 'https://www.youtube.com/watch?v=9ScVvOI32yE', icon: Fish },
+    { name: 'Afternoon', url: 'https://www.youtube.com/watch?v=jtjB_Ucn8_k', icon: Sun },
+    { name: 'Desert', url: 'https://www.youtube.com/watch?v=v4M6kLRGGCo', icon: Mountain },
+    { name: 'Morning', url: 'https://www.youtube.com/watch?v=zGs8ykoH_2Q&', icon: Sun },
+    { name: 'Alien', url: 'https://www.youtube.com/watch?v=u9a1EQS_9Wo&list=PLVovUzLdR8iNvRVPUEZ5jd0ibKdKlSZab', icon: Globe },
+    { name: 'Mount Shrine', url: 'https://www.youtube.com/watch?v=nVRbAL03GIs&t=5973s', icon: Mountain },
+    { name: 'Cosmic City', url: 'https://youtu.be/7rgG3sboipg', icon: Star },
+    { name: 'Nuketown', url: 'https://youtu.be/JTVtlfKr8qU', icon: Zap }
+  ]
+
+
+  // Calculate responsive breakpoints for grid - optimized for 4 columns
+  const getResponsiveGridClasses = () => {
+    return `grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4`
   }
 
   // Randomize function to load random mix (replaces all slots)
@@ -77,43 +198,76 @@ export default function PresetPanel({
       }
     }
   }
-  // Weather presets - separated for visual emphasis
-  const weatherPresets = [
-    { name: 'Rain', url: 'https://www.youtube.com/watch?v=M-Q2Extc6z8', icon: CloudRain },
-    { name: 'Snow', url: 'https://www.youtube.com/watch?v=WoFKSR6ed2Q&t', icon: Snowflake },
-    { name: 'Birds', url: 'https://www.youtube.com/watch?v=EwgVwlcWn4Y', icon: Bird },
-    { name: 'Storm', url: 'https://www.youtube.com/watch?v=FfVaHQXI-TQ&t', icon: CloudRain },	
-    { name: 'Vinyl', url: 'https://www.youtube.com/watch?v=DUhdSWsapuA', icon: Disc },
-    { name: 'Fire', url: 'https://www.youtube.com/watch?v=mSX3OyW9Rao', icon: Flame },
-    { name: 'Makita', url: 'https://www.youtube.com/watch?v=BFl_AvhXsOE&ab', icon: Cog },
-    { name: 'Cricket', url: 'https://www.youtube.com/watch?v=3u2FkPfIwBc', icon: Bug },
-    { name: 'Radio', url: 'https://www.youtube.com/watch?v=gm7z_27oraI&t', icon: Radio }
-  ]
 
-  // Other preset links
-  const environmentPresets = [
-    { name: 'Oregon', url: 'https://www.youtube.com/watch?v=nZ3wV6Z68Vk' },
-    { name: 'Deep', url: 'https://www.youtube.com/watch?v=rmOzpR0AchA&t', },
-    { name: 'Swamp', url: 'https://www.youtube.com/watch?v=2pv3g5SVcfc&t', },
-    { name: 'Brazil', url: 'https://www.youtube.com/watch?v=9ScVvOI32yE' },
-    { name: 'Afternoon', url: 'https://www.youtube.com/watch?v=jtjB_Ucn8_k' },
-    { name: 'Desert', url: 'https://www.youtube.com/watch?v=v4M6kLRGGCo' },
-    { name: 'Morning', url: 'https://www.youtube.com/watch?v=zGs8ykoH_2Q&' },
-    { name: 'Alien', url: 'https://www.youtube.com/watch?v=u9a1EQS_9Wo&list=PLVovUzLdR8iNvRVPUEZ5jd0ibKdKlSZab' },
-    { name: 'Mount Shrine', url: 'https://www.youtube.com/watch?v=nVRbAL03GIs&t=5973s' },
-    { name: 'Cosmic City', url: 'https://youtu.be/7rgG3sboipg' },
-    { name: 'Nuketown', url: 'https://youtu.be/JTVtlfKr8qU' }
-  ]
-
-  // Drag handlers
-  const handleDragStart = (e: React.DragEvent, url: string) => {
-    e.dataTransfer.setData('text/plain', url)
+  // Drag handlers for loading presets to slots
+  const handleDragStart = (e: React.DragEvent, url: string, shouldLoop: boolean = false) => {
+    e.dataTransfer.setData('application/json', JSON.stringify({ url, shouldLoop }))
     e.dataTransfer.effectAllowed = 'copy'
   }
 
   const handleDragEnd = () => {
     // Optional: Add visual feedback when drag ends
   }
+
+  // Drag handlers for moving presets between categories
+  const handlePresetDragStart = (e: React.DragEvent, presetId: string) => {
+    setDraggedPresetId(presetId)
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData('text/plain', presetId)
+    // Prevent default drag to slots
+    e.stopPropagation()
+  }
+
+  const handlePresetDragEnd = () => {
+    setDraggedPresetId(null)
+    setDragOverCategory(null)
+  }
+
+  const handleCategoryDragOver = (e: React.DragEvent, category: 'textures' | 'loops' | 'user-presets') => {
+    if (!draggedPresetId) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.dataTransfer.dropEffect = 'move'
+    setDragOverCategory(category)
+  }
+
+  const handleCategoryDragLeave = (e: React.DragEvent) => {
+    // Only clear if we're leaving the container, not a child
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = e.clientX
+    const y = e.clientY
+    if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
+      setDragOverCategory(null)
+    }
+  }
+
+  const handleCategoryDrop = (e: React.DragEvent, category: 'textures' | 'loops' | 'user-presets') => {
+    e.preventDefault()
+    e.stopPropagation()
+    
+    if (!draggedPresetId) return
+    
+    const preset = userMixes.find(m => m.id === draggedPresetId)
+    if (preset && preset.config.isSlotPreset && preset.config.presetCategory !== category) {
+      onHandleUpdatePresetCategory(draggedPresetId, category)
+    }
+    
+    setDraggedPresetId(null)
+    setDragOverCategory(null)
+  }
+
+  // Filter user presets by category
+  const getUserPresetsByCategory = (category: 'textures' | 'loops' | 'user-presets') => {
+    return userMixes.filter(mix => 
+      mix.config.isSlotPreset && 
+      (mix.config.presetCategory || 'user-presets') === category
+    )
+  }
+
+  const texturePresets = getUserPresetsByCategory('textures')
+  const loopPresets = getUserPresetsByCategory('loops')
+  const userPresetsDefault = getUserPresetsByCategory('user-presets')
+
 
   return (
     <div className="mb-6 border border-theme rounded-sm glass-theme overflow-hidden">
@@ -141,7 +295,7 @@ export default function PresetPanel({
                   e.stopPropagation()
                   handleRandomize()
                 }}
-                className="flex items-center gap-1 px-2 py-1 glass-theme hover:bg-theme-glass-hover rounded-sm transition-colors text-xs text-theme hover:text-theme cursor-pointer opacity-30 hover:opacity-100"
+                className="flex items-center gap-1 px-2 py-1 glass-theme hover:bg-theme-glass-hover rounded-sm transition-colors text-xs text-theme hover:text-theme cursor-pointer opacity-30 hover:opacity-100 active:scale-95"
                 title="Load random preset"
               >
                 <Shuffle size={12} />
@@ -164,58 +318,39 @@ export default function PresetPanel({
         <div className="px-4 pb-4">
           {/* Default Presets */}
           <div className="mb-4">
-            {/* Two Column Layout */}
-            <div className="flex gap-4">
-              {/* Weather Presets Column - Hug Content */}
-              <div className="flex-shrink-0">
-                <h5 className="text-xs text-accent mb-2 font-mono flex items-center gap-2">
+            {/* Three Column Layout for Textures, Loops, and Presets */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Textures Section */}
+              <div
+                onDragOver={(e) => handleCategoryDragOver(e, 'textures')}
+                onDragLeave={handleCategoryDragLeave}
+                onDrop={(e) => handleCategoryDrop(e, 'textures')}
+                className={`transition-all duration-200 rounded-sm p-2 ${
+                  dragOverCategory === 'textures' && draggedPresetId
+                    ? 'bg-accent/20 ring-2 ring-accent border border-accent/50'
+                    : ''
+                }`}
+              >
+                <h5 className="text-xs text-accent mb-3 font-mono flex items-center gap-2">
                   TEXTURES:
+                  <span className="text-xs text-theme-secondary">
+                    ({weatherPresets.length + texturePresets.length} items)
+                  </span>
                 </h5>
-                <div className="grid grid-cols-2 lg:grid-cols-3 gap-2">
+                <div className={`grid gap-2 ${getResponsiveGridClasses()}`}>
                   {weatherPresets.map((preset) => {
                     const IconComponent = preset.icon
                     const isPlaying = isPresetPlaying(preset.url)
                     return (
                       <PresetButton
                         key={preset.name}
-                        onClick={() => onLoadPresetToAvailableSlot(preset.url)}
+                        onClick={() => (onTogglePreset ? onTogglePreset(preset.url) : onLoadPresetToAvailableSlot(preset.url))}
                         icon={<IconComponent size={20} />}
                         variant="icon"
                         size="medium"
-                        className={`w-16 h-16 whitespace-nowrap transition-all duration-200 ${
+                        className={`transition-all duration-200 active:scale-95 ${
                           isPlaying 
-                            ? 'ring-2 ring-accent shadow-lg shadow-accent/50 bg-accent/20 scale-105' 
-                            : ''
-                        }`}
-                        draggable={true}
-                        onDragStart={(e) => handleDragStart(e, preset.url)}
-                        onDragEnd={handleDragEnd}
-                      >
-                        {preset.name}
-                      </PresetButton>
-                    )
-                  })}
-                </div>
-              </div>
-              
-              {/* Environment Presets Column - Fill Container */}
-              <div className="flex-1">
-                <h5 className="text-xs text-green-400 mb-2 font-mono flex items-center gap-2">
-                  AMBIENTS:
-                </h5>
-                <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2">
-                  {/* Default Environment Presets */}
-                  {environmentPresets.map((preset) => {
-                    const isPlaying = isPresetPlaying(preset.url)
-                    return (
-                      <PresetButton
-                        key={preset.name}
-                        onClick={() => onLoadPresetToAvailableSlot(preset.url)}
-                        variant="text"
-                        size="medium"
-                        className={`whitespace-nowrap transition-all duration-200 ${
-                          isPlaying 
-                            ? 'ring-2 ring-accent shadow-lg shadow-accent/50 bg-accent/20 scale-105' 
+                            ? 'ring-2 ring-[var(--theme-accent)] shadow-lg shadow-[var(--theme-accent)]/50 bg-[var(--theme-accent)]/20 scale-95' 
                             : ''
                         }`}
                         draggable={true}
@@ -227,103 +362,287 @@ export default function PresetPanel({
                     )
                   })}
                   
-                  {/* User Presets - Appear after defaults */}
-                  {!!user && userMixes && userMixes.filter(mix => mix.config.isSlotPreset).map((preset) => {
+                  {/* User Texture Presets */}
+                  {texturePresets.map((preset) => {
                     const presetUrl = preset.config.players[0]?.url || ''
                     const isPlaying = isPresetPlaying(presetUrl)
                     return (
-                      <div key={preset.id} className="relative group">
-                        {editingPresetId === preset.id ? (
-                          // Edit mode
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="text"
-                              value={editName}
-                              onChange={(e) => setEditName(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleSaveEdit()
-                                if (e.key === 'Escape') handleCancelEdit()
-                              }}
-                              className="px-2 py-1 text-xs glass-input text-theme placeholder-theme-secondary focus:border-accent focus:outline-none w-full"
-                              autoFocus
-                              maxLength={100}
-                            />
-                            <button
-                              onClick={handleSaveEdit}
-                              className="text-green-400 hover:text-green-300 transition-colors p-1 cursor-pointer"
-                              title="Save"
-                            >
-                              <Check size={10} />
-                            </button>
-                            <button
-                              onClick={handleCancelEdit}
-                              className="text-red-400 hover:text-red-300 transition-colors p-1 cursor-pointer"
-                              title="Cancel"
-                            >
-                              <X size={10} />
-                            </button>
-                          </div>
-                        ) : (
-                          // View mode
-                          <>
-                            <PresetButton
-                              onClick={() => onLoadPresetToAvailableSlot(presetUrl)}
-                              variant="text"
-                              size="medium"
-                              className={`whitespace-nowrap w-full transition-all duration-200 ${
-                                isPlaying 
-                                  ? 'ring-2 ring-accent shadow-lg shadow-accent/50 bg-accent/20 scale-105' 
-                                  : ''
-                              }`}
-                              draggable={true}
-                              onDragStart={(e) => handleDragStart(e, presetUrl)}
-                              onDragEnd={handleDragEnd}
-                            >
-                              <div className="flex flex-col items-center gap-0.5">
-                                <Heart size={10} className="text-pink-400 fill-pink-400" />
-                                <span className="whitespace-nowrap text-xs">
-                                  {preset.name}
-                                </span>
-                              </div>
-                            </PresetButton>
-                            {/* Action buttons on hover */}
-                            <div className="absolute -top-1 -right-1 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  handleStartEdit(preset)
-                                }}
-                                className="text-theme-secondary hover:text-yellow-400 p-1 glass-theme rounded-full cursor-pointer transition-colors"
-                                title="Rename"
-                              >
-                                <Edit2 size={8} />
-                              </button>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  onHandleDeleteMix(preset.id)
-                                }}
-                                className="text-theme-secondary hover:text-red-400 p-1 glass-theme rounded-full cursor-pointer transition-colors"
-                                title="Delete"
-                              >
-                                <X size={8} />
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </div>
+                      <PresetButton
+                        key={preset.id}
+                        onClick={() => (onTogglePreset ? onTogglePreset(presetUrl) : onLoadPresetToAvailableSlot(presetUrl))}
+                        variant="icon"
+                        size="medium"
+                        icon={(() => {
+                          const IconComponent = getIconByName(preset.icon)
+                          return <IconComponent size={20} className="text-pink-400" />
+                        })()}
+                        className={`relative group transition-all duration-200 active:scale-95 ${
+                          isPlaying 
+                            ? 'ring-2 ring-[var(--theme-accent)] shadow-lg shadow-[var(--theme-accent)]/50 bg-[var(--theme-accent)]/20 scale-95' 
+                            : ''
+                        } ${draggedPresetId === preset.id ? 'opacity-50' : ''}`}
+                        draggable={true}
+                        onDragStart={(e) => {
+                          e.stopPropagation()
+                          handlePresetDragStart(e, preset.id)
+                        }}
+                        onDragEnd={handlePresetDragEnd}
+                      >
+                        {preset.name}
+                        {/* Action buttons on hover */}
+                        <div className="absolute -top-1 -right-1 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleStartEdit(preset)
+                            }}
+                            className="text-theme-secondary hover:text-yellow-400 p-1 glass-theme rounded-full cursor-pointer transition-colors active:scale-95"
+                            title="Edit"
+                          >
+                            <Edit2 size={8} />
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onHandleDeleteMix(preset.id)
+                            }}
+                            className="text-theme-secondary hover:text-red-400 p-1 glass-theme rounded-full cursor-pointer transition-colors active:scale-95"
+                            title="Delete"
+                          >
+                            <X size={8} />
+                          </button>
+                        </div>
+                      </PresetButton>
                     )
                   })}
                 </div>
               </div>
+              
+              {/* Loops Section */}
+              <div
+                onDragOver={(e) => handleCategoryDragOver(e, 'loops')}
+                onDragLeave={handleCategoryDragLeave}
+                onDrop={(e) => handleCategoryDrop(e, 'loops')}
+                className={`transition-all duration-200 rounded-sm p-2 ${
+                  dragOverCategory === 'loops' && draggedPresetId
+                    ? 'bg-cyan-400/20 ring-2 ring-cyan-400 border border-cyan-400/50'
+                    : ''
+                }`}
+              >
+                <h5 className="text-xs text-cyan-400 mb-3 font-mono flex items-center gap-2">
+                  LOOPS:
+                  <span className="text-xs text-theme-secondary">
+                    ({drumLoops.length + loopPresets.length} items)
+                  </span>
+                </h5>
+                <div className={`grid gap-2 ${getResponsiveGridClasses()}`}>
+                  {drumLoops.map((preset) => {
+                    const IconComponent = preset.icon
+                    const isPlaying = isPresetPlaying(preset.url)
+                    return (
+                      <PresetButton
+                        key={preset.name}
+                        onClick={() => (onTogglePreset ? onTogglePreset(preset.url) : onLoadPresetToAvailableSlot(preset.url, true))}
+                        icon={<IconComponent size={20} />}
+                        variant="icon"
+                        size="medium"
+                        className={`transition-all duration-200 active:scale-95 ${
+                          isPlaying 
+                            ? 'ring-2 ring-[var(--theme-accent)] shadow-lg shadow-[var(--theme-accent)]/50 bg-[var(--theme-accent)]/20 scale-95' 
+                            : ''
+                        }`}
+                        draggable={true}
+                        onDragStart={(e) => handleDragStart(e, preset.url, true)}
+                        onDragEnd={handleDragEnd}
+                      >
+                        {preset.name}
+                      </PresetButton>
+                    )
+                  })}
+                  
+                  {/* User Loop Presets */}
+                  {loopPresets.map((preset) => {
+                    const presetUrl = preset.config.players[0]?.url || ''
+                    const isPlaying = isPresetPlaying(presetUrl)
+                    return (
+                      <PresetButton
+                        key={preset.id}
+                        onClick={() => (onTogglePreset ? onTogglePreset(presetUrl) : onLoadPresetToAvailableSlot(presetUrl, true))}
+                        variant="icon"
+                        size="medium"
+                        icon={(() => {
+                          const IconComponent = getIconByName(preset.icon)
+                          return <IconComponent size={20} className="text-pink-400" />
+                        })()}
+                        className={`relative group transition-all duration-200 active:scale-95 ${
+                          isPlaying 
+                            ? 'ring-2 ring-[var(--theme-accent)] shadow-lg shadow-[var(--theme-accent)]/50 bg-[var(--theme-accent)]/20 scale-95' 
+                            : ''
+                        } ${draggedPresetId === preset.id ? 'opacity-50' : ''}`}
+                        draggable={true}
+                        onDragStart={(e) => {
+                          e.stopPropagation()
+                          // Support both drag to slots (with loop) and drag to categories
+                          handleDragStart(e, presetUrl, true)
+                          handlePresetDragStart(e, preset.id)
+                        }}
+                        onDragEnd={(e) => {
+                          handleDragEnd()
+                          handlePresetDragEnd()
+                        }}
+                      >
+                        {preset.name}
+                        {/* Action buttons on hover */}
+                        <div className="absolute -top-1 -right-1 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleStartEdit(preset)
+                            }}
+                            className="text-theme-secondary hover:text-yellow-400 p-1 glass-theme rounded-full cursor-pointer transition-colors active:scale-95"
+                            title="Edit"
+                          >
+                            <Edit2 size={8} />
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onHandleDeleteMix(preset.id)
+                            }}
+                            className="text-theme-secondary hover:text-red-400 p-1 glass-theme rounded-full cursor-pointer transition-colors active:scale-95"
+                            title="Delete"
+                          >
+                            <X size={8} />
+                          </button>
+                        </div>
+                      </PresetButton>
+                    )
+                  })}
+                </div>
+              </div>
+              
+              {/* User Presets Section */}
+              <div
+                onDragOver={(e) => handleCategoryDragOver(e, 'user-presets')}
+                onDragLeave={handleCategoryDragLeave}
+                onDrop={(e) => handleCategoryDrop(e, 'user-presets')}
+                className={`transition-all duration-200 rounded-sm p-2 ${
+                  dragOverCategory === 'user-presets' && draggedPresetId
+                    ? 'bg-green-400/20 ring-2 ring-green-400 border border-green-400/50'
+                    : ''
+                }`}
+              >
+                <h5 className="text-xs text-green-400 mb-3 font-mono flex items-center gap-2">
+                  USER PRESETS:
+                  <span className="text-xs text-theme-secondary">
+                    ({environmentPresets.length + userPresetsDefault.length} items)
+                  </span>
+                </h5>
+                <div className={`grid gap-2 ${getResponsiveGridClasses()}`}>
+                {/* Default Environment Presets */}
+                {environmentPresets.map((preset) => {
+                  const IconComponent = preset.icon
+                  const isPlaying = isPresetPlaying(preset.url)
+                  return (
+                    <PresetButton
+                      key={preset.name}
+                      onClick={() => (onTogglePreset ? onTogglePreset(preset.url) : onLoadPresetToAvailableSlot(preset.url))}
+                      icon={<IconComponent size={20} />}
+                      variant="icon"
+                      size="medium"
+                      className={`transition-all duration-200 active:scale-95 ${
+                        isPlaying 
+                          ? 'ring-2 ring-[var(--theme-accent)] shadow-lg shadow-[var(--theme-accent)]/50 bg-[var(--theme-accent)]/20 scale-95' 
+                          : ''
+                      }`}
+                      draggable={true}
+                      onDragStart={(e) => handleDragStart(e, preset.url)}
+                      onDragEnd={handleDragEnd}
+                    >
+                      {preset.name}
+                    </PresetButton>
+                  )
+                })}
+                
+                {/* User Presets - Appear after defaults */}
+                {!!user && userPresetsDefault.map((preset) => {
+                  const presetUrl = preset.config.players[0]?.url || ''
+                  const isPlaying = isPresetPlaying(presetUrl)
+                  return (
+                    <PresetButton
+                      key={preset.id}
+                      onClick={() => (onTogglePreset ? onTogglePreset(presetUrl) : onLoadPresetToAvailableSlot(presetUrl))}
+                      variant="icon"
+                      size="medium"
+                      icon={(() => {
+                        const IconComponent = getIconByName(preset.icon)
+                        return <IconComponent size={20} className="text-pink-400" />
+                      })()}
+                      className={`relative group transition-all duration-200 active:scale-95 ${
+                        isPlaying 
+                          ? 'ring-2 ring-[var(--theme-accent)] shadow-lg shadow-[var(--theme-accent)]/50 bg-[var(--theme-accent)]/20 scale-95' 
+                          : ''
+                      } ${draggedPresetId === preset.id ? 'opacity-50' : ''}`}
+                      draggable={true}
+                      onDragStart={(e) => {
+                        // Support both drag to slots and drag to categories
+                        handleDragStart(e, presetUrl)
+                        handlePresetDragStart(e, preset.id)
+                      }}
+                      onDragEnd={(e) => {
+                        handleDragEnd()
+                        handlePresetDragEnd()
+                      }}
+                    >
+                      {preset.name}
+                      {/* Action buttons on hover */}
+                      <div className="absolute -top-1 -right-1 flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            handleStartEdit(preset)
+                          }}
+                          className="text-theme-secondary hover:text-yellow-400 p-1 glass-theme rounded-full cursor-pointer transition-colors active:scale-95"
+                          title="Edit"
+                        >
+                          <Edit2 size={8} />
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onHandleDeleteMix(preset.id)
+                          }}
+                          className="text-theme-secondary hover:text-red-400 p-1 glass-theme rounded-full cursor-pointer transition-colors active:scale-95"
+                          title="Delete"
+                        >
+                          <X size={8} />
+                        </button>
+                      </div>
+                    </PresetButton>
+                  )
+                })}
+              </div>
+            </div>
             </div>
           </div>
           
-          <div className="mt-4 text-xs text-theme-secondary text-center">
-            Click or drag to load sample
+          <div className="mt-4 text-xs text-theme-secondary text-center space-y-1">
+            <div>Click or drag to load sample</div>
+            {!!user && userMixes && userMixes.filter(mix => mix.config.isSlotPreset).length > 0 && (
+              <div className="opacity-50">💡 Drag your presets between groups to organize them</div>
+            )}
           </div>
         </div>
       </div>
+
+      {/* Edit Preset Dialog */}
+      <EditPresetDialog
+        isOpen={!!editingPreset}
+        preset={editingPreset}
+        availableIcons={availableIcons}
+        onHandleSave={handleSaveEdit}
+        onClose={handleCloseEditDialog}
+      />
     </div>
   )
 }

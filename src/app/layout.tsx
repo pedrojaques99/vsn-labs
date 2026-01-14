@@ -72,8 +72,8 @@ export const metadata: Metadata = {
     google: "your-google-verification-code", // Add your Google Search Console verification code
   },
   other: {
-    "theme-color": "#0a0a0a",
-  },
+    "theme-color": "#0a0a0a"
+  }
 };
 
 export default function RootLayout({

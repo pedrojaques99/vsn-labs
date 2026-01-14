@@ -5,6 +5,7 @@ import { Eye, EyeOff, Play, Pause, ListX, Heart, SkipBack, SkipForward, Shuffle,
 import { MasterButton } from '@/components/shared'
 import { VolumeSlider } from '@/components/shared'
 import VinylPlayer from './VinylPlayer'
+import Tooltip from './Tooltip'
 
 interface MasterControlsBarProps {
   isGlobalPlaying: boolean
@@ -155,13 +156,13 @@ export default function MasterControlsBar({
           ? (isHovering || isButtonHovering) ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2 pointer-events-none'
           : 'opacity-100 translate-y-0' // Always visible when collapsed
       }`}>
-        <button
-          onClick={onToggleControlsVisibility}
-          onMouseEnter={handleButtonMouseEnter}
-          onMouseLeave={handleButtonMouseLeave}
-          className="group relative px-3 py-2 text-xs text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-all duration-300 font-mono cursor-pointer"
-          title={isControlsVisible ? 'Hide controls' : 'Show controls'}
-        >
+        <Tooltip content={isControlsVisible ? 'Hide controls' : 'Show controls'}>
+          <button
+            onClick={onToggleControlsVisibility}
+            onMouseEnter={handleButtonMouseEnter}
+            onMouseLeave={handleButtonMouseLeave}
+            className="group relative px-3 py-2 text-xs text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-all duration-300 font-mono cursor-pointer"
+          >
           {/* Subtle background on hover */}
           <div className="absolute inset-0 bg-[var(--theme-glass-hover)]/30 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
           
@@ -177,7 +178,8 @@ export default function MasterControlsBar({
           
           {/* Subtle border on hover */}
           <div className="absolute inset-0 rounded-lg border border-[var(--theme-glass-border)]/0 group-hover:border-[var(--theme-glass-border)]/50 transition-colors duration-300"></div>
-        </button>
+          </button>
+        </Tooltip>
       </div>
 
       {/* Main Controls Bar with expanded hover area */}
@@ -204,6 +206,7 @@ export default function MasterControlsBar({
                 title={isGlobalPlaying ? 'Pause All' : 'Play All'}
                 variant="default"
                 size="medium"
+                tooltipPosition="top"
               />
             )}
 
@@ -217,6 +220,7 @@ export default function MasterControlsBar({
                   variant="default"
                   size="medium"
                   className="text-[var(--theme-accent)] hover:text-[var(--theme-accent)] opacity-80 hover:opacity-100 transition-opacity duration-200"
+                  tooltipPosition="top"
                 />
                 <MasterButton
                   onClick={onToggleGlobalPlay}
@@ -224,6 +228,7 @@ export default function MasterControlsBar({
                   title={isGlobalPlaying ? 'Pause All' : 'Play All'}
                   variant="default"
                   size="medium"
+                  tooltipPosition="top"
                 />
                 <MasterButton
                   onClick={() => onPlaylistNext?.(activePlaylist.id)}
@@ -232,6 +237,7 @@ export default function MasterControlsBar({
                   variant="default"
                   size="medium"
                   className="text-[var(--theme-accent)] hover:text-[var(--theme-accent)] opacity-80 hover:opacity-100 transition-opacity duration-200"
+                  tooltipPosition="top"
                 />
                 <MasterButton
                   onClick={() => onTogglePlaylistShuffle?.(activePlaylist.id)}
@@ -240,6 +246,7 @@ export default function MasterControlsBar({
                   variant={playlistShuffleState ? "success" : "default"}
                   size="medium"
                   className={`${playlistShuffleState ? 'ring-2 ring-[var(--theme-accent)]/50 shadow-lg shadow-[var(--theme-accent)]/20' : ''} hover:opacity-80 transition-opacity duration-200`}
+                  tooltipPosition="top"
                 />
               </div>
             )}
@@ -261,9 +268,10 @@ export default function MasterControlsBar({
                       />
                     }
                     title={isMixLiked ? 'Unlike mix' : 'Like mix'}
-                    variant={isMixLiked ? "danger" : "default"}
+                    variant={isMixLiked ? "success" : "default"}
                     size="small"
-                    className={isMixLiked ? 'ring-2 ring-red-400/50 shadow-lg shadow-red-400/20' : ''}
+                    className={isMixLiked ? 'ring-2 ring-[var(--theme-accent)]/50 shadow-lg shadow-[var(--theme-accent)]/20' : ''}
+                    tooltipPosition="top"
                   />
                 )}
               </div>
@@ -271,7 +279,7 @@ export default function MasterControlsBar({
           </div>
 
           {/* Center Section - Vinyl Animation */}
-          <div className="flex items-center justify-center flex-shrink-0 px-4 scale-150">
+          <div className="flex items-center justify-center flex-shrink-0 px-4 scale-150 hover:scale-[1.575] active:scale-[1.425] transition-all duration-300 ease-in-out">
             <VinylPlayer 
               isGlobalPlaying={isGlobalPlaying}
               onToggle={onToggleVinyl}
@@ -299,6 +307,7 @@ export default function MasterControlsBar({
                 variant="default"
                 size="medium"
                 className={showSystemMenu ? 'ring-2 ring-[var(--theme-accent)]/50 shadow-lg shadow-[var(--theme-accent)]/20' : ''}
+                tooltipPosition="top"
               />
               
               {/* System Menu Dropdown */}
@@ -441,6 +450,7 @@ export default function MasterControlsBar({
                 variant="default"
                 size="medium"
                 className={isFullScreen ? 'ring-2 ring-[var(--theme-accent)]/50 shadow-lg shadow-[var(--theme-accent)]/20' : ''}
+                tooltipPosition="top"
               />
             )}
           </div>

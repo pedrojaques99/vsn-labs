@@ -2,6 +2,7 @@
 
 import { X, Smartphone } from 'lucide-react'
 import { TextButton } from '@/components/shared'
+import Tooltip from './Tooltip'
 
 interface MobileBlockDialogProps {
   isOpen: boolean
@@ -20,13 +21,14 @@ export default function MobileBlockDialog({ isOpen, onClose }: MobileBlockDialog
             <Smartphone size={24} className="text-[var(--theme-accent)]" />
             <h3 className="text-lg font-mono text-[var(--theme-text)]">Mobile Limitation</h3>
           </div>
-          <button
-            onClick={onClose}
-            className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-colors p-1 cursor-pointer"
-            title="Close"
-          >
-            <X size={18} />
-          </button>
+          <Tooltip content="Close">
+            <button
+              onClick={onClose}
+              className="text-[var(--theme-text-secondary)] hover:text-[var(--theme-text)] transition-colors p-1 cursor-pointer"
+            >
+              <X size={18} />
+            </button>
+          </Tooltip>
         </div>
         
         {/* Content */}

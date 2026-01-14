@@ -43,11 +43,13 @@ interface MixerContextType {
   isGlobalPlaying: boolean
   globalVolume: number
   isYouTubeAPILoaded: boolean
+  visibleSlotCount: number
   
   // Actions
   setPlayers: (players: MediaPlayer[] | ((prev: MediaPlayer[]) => MediaPlayer[])) => void
   setIsGlobalPlaying: (playing: boolean) => void
   setGlobalVolume: (volume: number) => void
+  setVisibleSlotCount: (count: number) => void
   toggleGlobalPlay: () => void
   toggleLoop: (playerId: string) => void
   reloadPlayer: (playerId: string) => void
@@ -78,6 +80,7 @@ export function MixerProvider({ children }: { children: React.ReactNode }) {
   const [isGlobalPlaying, setIsGlobalPlaying] = useState(false)
   const [globalVolume, setGlobalVolume] = useState(100)
   const [isYouTubeAPILoaded, setIsYouTubeAPILoaded] = useState(false)
+  const [visibleSlotCount, setVisibleSlotCount] = useState(2)
   
   const playerRefs = useRef<{ [key: string]: YouTubePlayer }>({})
   const audioRefs = useRef<{ [key: string]: HTMLAudioElement }>({})
@@ -166,26 +169,39 @@ export function MixerProvider({ children }: { children: React.ReactNode }) {
     setPlayers(prev => [...prev])
   }, [])
 
-  // Apply global volume to all players
+  // Apply global volume to all players - using refs to avoid depending on players state
   const applyGlobalVolume = useCallback((volume: number) => {
-    players.forEach(player => {
-      const finalVolume = (player.volume * volume) / 100
-      
-      // Check if YouTube player exists and is ready
-      if (playerRefs.current[player.id] && typeof playerRefs.current[player.id].setVolume === 'function') {
-        try {
-          playerRefs.current[player.id].setVolume(finalVolume)
-        } catch (error) {
-          // Player not ready yet, ignore silently
-          console.log(`Player ${player.id} not ready for volume change`)
+    // Use functional setState to get current players without depending on them
+    setPlayers(currentPlayers => {
+      currentPlayers.forEach(player => {
+        // Skip players without URLs (empty slots)
+        if (!player.url || player.url.trim() === '') {
+          return
         }
-      }
+        
+        const finalVolume = (player.volume * volume) / 100
+        
+        // Apply to YouTube player
+        if (player.type === 'youtube' && playerRefs.current[player.id]) {
+          try {
+            if (typeof playerRefs.current[player.id].setVolume === 'function') {
+              playerRefs.current[player.id].setVolume(finalVolume)
+            }
+          } catch (error) {
+            // Player not ready yet, ignore silently
+          }
+        }
+        
+        // Apply to audio element
+        if (player.type === 'audio' && audioRefs.current[player.id]) {
+          audioRefs.current[player.id].volume = finalVolume / 100
+        }
+      })
       
-      if (audioRefs.current[player.id]) {
-        audioRefs.current[player.id].volume = finalVolume / 100
-      }
+      // Return unchanged to avoid re-render
+      return currentPlayers
     })
-  }, [players, playerRefs, audioRefs])
+  }, [playerRefs, audioRefs, setPlayers])
 
   // Set global volume with immediate application
   const setGlobalVolumeValue = useCallback((volume: number) => {
@@ -201,10 +217,10 @@ export function MixerProvider({ children }: { children: React.ReactNode }) {
     loadYouTubeAPI()
   }, [loadYouTubeAPI])
 
-  // Apply volume changes when players or global volume change
+  // Apply volume changes when global volume changes
   useEffect(() => {
     applyGlobalVolume(globalVolume)
-  }, [players, globalVolume, applyGlobalVolume])
+  }, [globalVolume, applyGlobalVolume])
 
   // Auto-save functionality removed
 
@@ -214,11 +230,13 @@ export function MixerProvider({ children }: { children: React.ReactNode }) {
     isGlobalPlaying,
     globalVolume,
     isYouTubeAPILoaded,
+    visibleSlotCount,
     
     // Actions
     setPlayers,
     setIsGlobalPlaying,
     setGlobalVolume: setGlobalVolumeValue,
+    setVisibleSlotCount,
     toggleGlobalPlay,
     toggleLoop,
     reloadPlayer,

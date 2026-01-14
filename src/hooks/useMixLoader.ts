@@ -12,6 +12,7 @@ interface UseMixLoaderProps {
   setGlobalVolume: (volume: number) => void
   setIsGlobalPlaying: (playing: boolean) => void
   setCurrentMixFromData: (mix: Mix | null) => void
+  setVisibleSlotCount: (count: number) => void
   stopAllCurrentPlayers: () => void
   createYouTubePlayer: (player: MediaPlayer) => void
   createPlaylistPlayer: (player: MediaPlayer) => void
@@ -29,6 +30,7 @@ export const useMixLoader = (props: UseMixLoaderProps) => {
     setGlobalVolume,
     setIsGlobalPlaying,
     setCurrentMixFromData,
+    setVisibleSlotCount,
     stopAllCurrentPlayers,
     createYouTubePlayer,
     createPlaylistPlayer,
@@ -39,7 +41,7 @@ export const useMixLoader = (props: UseMixLoaderProps) => {
 
   const loadMix = useCallback(async (
     mix: Mix,
-    options: { incrementPlays?: boolean } = {}
+    options: { incrementPlays?: boolean; autoplay?: boolean } = {}
   ) => {
     try {
       if (!isYouTubeAPILoaded) {
@@ -68,6 +70,12 @@ export const useMixLoader = (props: UseMixLoaderProps) => {
       // Step 4: Atomic update mix metadata
       setCurrentMixFromData(mix)
 
+      // Step 4.5: Expand visible slots based on mix content
+      const playerCount = mix.config.players.length
+      const requiredSlots = Math.min(4, Math.max(2, playerCount))
+      setVisibleSlotCount(requiredSlots)
+      console.log(`📊 [LOAD_MIX] Expanded to ${requiredSlots} visible slots for ${playerCount} players`)
+
       // Step 5: Increment play count for public mixes
       if (options.incrementPlays && mix.is_public) {
         mixService.incrementPlays(mix.id).catch(console.log)
@@ -84,6 +92,7 @@ export const useMixLoader = (props: UseMixLoaderProps) => {
         volume: savedPlayer.volume ?? 50,
         isPlaying: false, // Will be set to true after players are created
         isLooping: savedPlayer.isLooping ?? false,
+        playbackRate: savedPlayer.playbackRate ?? 1,
         type: savedPlayer.type || 'youtube',
         fileName: savedPlayer.fileName,
         videoId: savedPlayer.videoId || (savedPlayer.type === 'youtube' && savedPlayer.url ? getYouTubeVideoId(savedPlayer.url) || '' : ''),
@@ -112,29 +121,69 @@ export const useMixLoader = (props: UseMixLoaderProps) => {
       setGlobalVolume(mix.config.globalVolume || 50)
       console.log('✅ [LOAD_MIX] Set new players configuration')
 
-      // Step 8: Create YouTube players with proper timing
+      // Step 8: Wait for DOM to be ready, then create YouTube players
       setTimeout(() => {
         console.log('🎬 [LOAD_MIX] Creating YouTube players...')
-        newPlayers.forEach((player, index) => {
-          if (player.url && player.type === 'youtube') {
-            setTimeout(() => {
-              console.log(`🎥 [LOAD_MIX] Creating player for ${player.id}`)
-              player.isPlaylist ? createPlaylistPlayer(player) : createYouTubePlayer(player)
-            }, index * 200) // Increased delay between players
-          }
-        })
         
-        // Step 9: Start playing after all players are created
-        setTimeout(() => {
-          console.log('▶️ [LOAD_MIX] Starting playback')
-          setIsGlobalPlaying(true)
-          newPlayers.forEach(player => {
-            if (player.fileName && audioRefs.current[player.id]) {
-              audioRefs.current[player.id].play().catch(console.log)
-            }
+        // Wait for all DOM elements to be available
+        const waitForDOMElements = () => {
+          const allElementsReady = newPlayers.every(player => {
+            if (!player.url || player.type !== 'youtube') return true
+            const element = document.getElementById(player.id)
+            return element !== null
           })
-        }, newPlayers.filter(p => p.url && p.type === 'youtube').length * 200 + 500)
-      }, 400) // Increased initial delay
+          
+          if (allElementsReady) {
+            console.log('✅ [LOAD_MIX] All DOM elements ready')
+            newPlayers.forEach((player, index) => {
+              if (player.url && player.type === 'youtube') {
+                setTimeout(() => {
+                  const element = document.getElementById(player.id)
+                  if (element) {
+                    console.log(`🎥 [LOAD_MIX] Creating player for ${player.id}`)
+                    player.isPlaylist ? createPlaylistPlayer(player) : createYouTubePlayer(player)
+                  } else {
+                    console.warn(`⚠️ [LOAD_MIX] Element not found for ${player.id}`)
+                  }
+                }, index * 200)
+              }
+            })
+            
+            // Step 9: Start playing after all players are created (only if autoplay is enabled)
+            if (options.autoplay) {
+              setTimeout(() => {
+                console.log('▶️ [LOAD_MIX] Starting playback (autoplay enabled)')
+                setIsGlobalPlaying(true)
+                newPlayers.forEach(player => {
+                  if (player.fileName && audioRefs.current[player.id]) {
+                    const audio = audioRefs.current[player.id]
+                    // Apply playback rate if set
+                    if (player.playbackRate && player.playbackRate !== 1) {
+                      audio.playbackRate = player.playbackRate
+                    }
+                    audio.play().catch(console.log)
+                  }
+                })
+              }, newPlayers.filter(p => p.url && p.type === 'youtube').length * 200 + 500)
+            } else {
+              console.log('⏸️ [LOAD_MIX] Mix loaded, autoplay disabled')
+              // Apply playback rate to audio files even if not autoplaying
+              newPlayers.forEach(player => {
+                if (player.fileName && player.playbackRate && player.playbackRate !== 1) {
+                  if (audioRefs.current[player.id]) {
+                    audioRefs.current[player.id].playbackRate = player.playbackRate
+                  }
+                }
+              })
+            }
+          } else {
+            console.log('⏳ [LOAD_MIX] Waiting for DOM elements...')
+            setTimeout(waitForDOMElements, 100)
+          }
+        }
+        
+        waitForDOMElements()
+      }, 500) // Increased initial delay to ensure React render completes
 
       showToast(`${mix.config.isSlotPreset ? 'Preset' : 'Mix'} "${mix.name}" loaded! 🎵`, 'success')
     } catch (error) {
@@ -147,6 +196,7 @@ export const useMixLoader = (props: UseMixLoaderProps) => {
     stopAllCurrentPlayers,
     getDefaultSlots,
     setCurrentMixFromData,
+    setVisibleSlotCount,
     setPlayers,
     setGlobalVolume,
     setIsGlobalPlaying,

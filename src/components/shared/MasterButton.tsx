@@ -1,6 +1,7 @@
 'use client'
 
 import { ReactNode } from 'react'
+import Tooltip from '@/components/2d/Tooltip'
 
 interface MasterButtonProps {
   onClick: () => void
@@ -11,6 +12,7 @@ interface MasterButtonProps {
   disabled?: boolean
   className?: string
   onMouseDown?: (e: React.MouseEvent) => void
+  tooltipPosition?: 'top' | 'bottom' | 'left' | 'right'
 }
 
 export default function MasterButton({ 
@@ -21,7 +23,8 @@ export default function MasterButton({
   size = 'medium',
   disabled = false,
   className = '',
-  onMouseDown
+  onMouseDown,
+  tooltipPosition = 'top'
 }: MasterButtonProps) {
   const sizeConfig = {
     small: {
@@ -65,27 +68,29 @@ export default function MasterButton({
   const variantStyles = variantConfig[variant]
 
   return (
-    <button
-      onClick={onClick}
-      onMouseDown={onMouseDown}
-      disabled={disabled}
-      className={`
-        flex items-center justify-center 
-        ${config.container}
-        border rounded-sm
-        transition-colors duration-200
-        disabled:opacity-50 disabled:cursor-not-allowed
-        disabled:hover:bg-white/5 disabled:hover:border-white/20
-        cursor-pointer
-        ${variantStyles.base}
-        ${variantStyles.hover}
-        ${className}
-      `}
-      title={title}
-    >
-      <div className={`${config.icon} ${variantStyles.icon} transition-colors duration-200`}>
-        {icon}
-      </div>
-    </button>
+    <Tooltip content={title} position={tooltipPosition}>
+      <button
+        onClick={onClick}
+        onMouseDown={onMouseDown}
+        disabled={disabled}
+        className={`
+          flex items-center justify-center 
+          ${config.container}
+          border rounded-sm
+          transition-colors duration-200
+          transition-transform duration-75 transform-gpu active:scale-95
+          disabled:opacity-50 disabled:cursor-not-allowed
+          disabled:hover:bg-white/5 disabled:hover:border-white/20
+          cursor-pointer
+          ${variantStyles.base}
+          ${variantStyles.hover}
+          ${className}
+        `}
+      >
+        <div className={`${config.icon} ${variantStyles.icon} transition-colors duration-200`}>
+          {icon}
+        </div>
+      </button>
+    </Tooltip>
   )
 }

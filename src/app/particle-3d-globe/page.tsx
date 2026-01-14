@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Particle3DGlobe } from "@/components/2d";
 import { Settings } from "lucide-react";
+import Tooltip from "@/components/2d/Tooltip";
 
 export default function Particle3DGlobePage() {
   const [showControls, setShowControls] = useState(false);
@@ -24,13 +25,14 @@ export default function Particle3DGlobePage() {
 
       {/* Botão para mostrar/ocultar controles */}
       <div className="absolute top-20 left-4 z-20">
-        <button
-          onClick={() => setShowControls(!showControls)}
-          className="px-4 py-2 bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/30 rounded-md transition-all duration-200 hover:scale-105"
-          title={showControls ? 'Ocultar Controles' : 'Mostrar Controles'}
-        >
-          <Settings size={20} />
-        </button>
+        <Tooltip content={showControls ? 'Ocultar Controles' : 'Mostrar Controles'}>
+          <button
+            onClick={() => setShowControls(!showControls)}
+            className="px-4 py-2 bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/30 rounded-md transition-all duration-200 hover:scale-105"
+          >
+            <Settings size={20} />
+          </button>
+        </Tooltip>
       </div>
 
       {/* Console de Controle */}

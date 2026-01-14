@@ -3,6 +3,7 @@
 import { useEffect, useState, useRef, useCallback } from 'react'
 import PixelModeToggle from '@/components/PixelModeToggle'
 import { UniversalFooter } from '@/components/UniversalFooter'
+import { InteractiveASCII } from '@/components/shared'
 
 interface WavePoint {
   x: number
@@ -170,242 +171,6 @@ function MinimalParticleBackground() {
   )
 }
 
-// Interactive ASCII Art component
-function InteractiveASCII({ isDarkMode }: { isDarkMode: boolean }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const animationRef = useRef<number | undefined>(undefined)
-  const [mousePos, setMousePos] = useState({ x: 0, y: 0 })
-  const [wavePoints, setWavePoints] = useState<WavePoint[]>([])
-  
-  const asciiArt = `______________/\\\\\\\\\\\\\____________/\\\_______/\\\____________
- _____________\/\\\/////////\\\_________\///\\\___/\\\/_________________
- ____________ _\/\\\_______\/\\\___________\///\\\\\\/_____________________
-   _____________\/\\\\\\\\\\\\\/______________\//\\\\______________________
-   ____________ _\/\\\/////////_________________\/\\\\_____________________
-  _  ___________  _\/\\\__________________________/\\\\\\_____________________
-       ____________ _\/\\\________________________/\\\////\\\_________________
-         _____________\/\\\______________________/\\\/___\///\\\_______________
-           ____________ _\///______________________\///_______\///_______________`
-
-  // Generate points from ASCII art
-  const generatePointsFromASCII = useCallback(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const points: WavePoint[] = []
-    const lines = asciiArt.trim().split('\n')
-    const charSize = 20
-    const lineHeight = 24
-    
-    const totalWidth = Math.max(...lines.map(line => line.length)) * charSize * 0.6
-    const totalHeight = lines.length * lineHeight
-    
-    const startX = (canvas.width - totalWidth) / 2
-    const startY = (canvas.height - totalHeight) / 2
-
-    lines.forEach((line, lineIndex) => {
-      for (let charIndex = 0; charIndex < line.length; charIndex++) {
-        const char = line[charIndex]
-        if (char !== ' ') {
-          const x = startX + charIndex * charSize * 0.6
-          const y = startY + lineIndex * lineHeight
-          
-          points.push({
-            x,
-            y,
-            originalX: x,
-            originalY: y,
-            char,
-            opacity: 0.8,
-            scale: 1
-          })
-        }
-      }
-    })
-
-    setWavePoints(points)
-  }, [])
-
-  // Calculate point position with vortex effect
-  const calculatePointPosition = useCallback((point: WavePoint) => {
-    const dx = point.originalX - mousePos.x
-    const dy = point.originalY - mousePos.y
-    const distance = Math.sqrt(dx * dx + dy * dy)
-    
-    let newX = point.originalX
-    let newY = point.originalY
-    let opacity = 0.7
-    let scale = 1
-    let glow = 0
-    
-    const cursorRadius = 150
-    const glowRadius = 80
-    
-    if (distance <= cursorRadius) {
-      const dirX = dx / distance
-      const dirY = dy / distance
-      
-      const tangX = -dirY
-      const tangY = dirX
-      
-      const vortexIntensity = 1
-      const falloff = Math.max(0, 1 - distance / cursorRadius)
-      const attract = 0.5
-      
-      const tangentialForce = vortexIntensity * falloff
-      const attractionForce = attract * falloff
-      
-      newX = point.originalX + tangX * tangentialForce * 15 - dirX * attractionForce * 10
-      newY = point.originalY + tangY * tangentialForce * 15 - dirY * attractionForce * 10
-      
-      const timeOffset = Date.now() * 0.001
-      const subtleX = Math.sin(timeOffset + point.originalX * 0.01) * 0.3
-      const subtleY = Math.cos(timeOffset + point.originalY * 0.01) * 0.3
-      
-      newX += subtleX
-      newY += subtleY
-      
-      if (distance <= glowRadius) {
-        const glowFalloff = Math.max(0, 1 - distance / glowRadius)
-        glow = glowFalloff * 0.5
-        opacity = Math.min(1, 0.7 + glow)
-        scale = 0.5 + glowFalloff * 0.15
-      }
-    }
-    
-    scale += Math.sin(Date.now() * 0.001 + point.originalX * 0.005) * 0.02
-    
-    return {
-      x: newX,
-      y: newY,
-      char: point.char,
-      opacity,
-      scale,
-      glow
-    }
-  }, [mousePos])
-
-  // Render function
-  const render = useCallback(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
-
-    ctx.font = '32px "Courier New", monospace'
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'middle'
-
-    wavePoints.forEach(point => {
-      const calculated = calculatePointPosition(point)
-      
-      ctx.save()
-      ctx.globalAlpha = calculated.opacity
-      
-      if (calculated.glow > 0) {
-        ctx.shadowColor = '#52ddeb'
-        ctx.shadowBlur = 8 + calculated.glow * 12
-        ctx.fillStyle = `rgba(82, 221, 235, ${0.6 + calculated.glow * 0.4})`
-      } else {
-        ctx.shadowBlur = 0
-        ctx.fillStyle = '#2F474BFF'
-      }
-      
-      ctx.translate(calculated.x, calculated.y)
-      ctx.scale(calculated.scale, calculated.scale)
-      
-      ctx.fillText(calculated.char, 0, 0)
-      ctx.restore()
-    })
-
-    animationRef.current = requestAnimationFrame(render)
-  }, [wavePoints, calculatePointPosition])
-
-  // Initialize canvas
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const updateCanvasSize = () => {
-      const container = canvas.parentElement
-      if (container) {
-        canvas.width = container.offsetWidth
-        canvas.height = container.offsetHeight
-        generatePointsFromASCII()
-      }
-    }
-
-    updateCanvasSize()
-    window.addEventListener('resize', updateCanvasSize)
-
-    return () => {
-      window.removeEventListener('resize', updateCanvasSize)
-    }
-  }, [generatePointsFromASCII])
-
-  // Mouse move handler
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-
-    const handleMouseMove = (e: MouseEvent) => {
-      const rect = canvas.getBoundingClientRect()
-      setMousePos({
-        x: e.clientX - rect.left,
-        y: e.clientY - rect.top
-      })
-    }
-
-    canvas.addEventListener('mousemove', handleMouseMove)
-    return () => canvas.removeEventListener('mousemove', handleMouseMove)
-  }, [])
-
-  // Start animation
-  useEffect(() => {
-    if (wavePoints.length > 0) {
-      animationRef.current = requestAnimationFrame(render)
-    }
-
-    return () => {
-      if (animationRef.current) {
-        cancelAnimationFrame(animationRef.current)
-      }
-    }
-  }, [wavePoints, render])
-
-  return (
-    <div className="relative w-full h-90 overflow-hidden">
-      <canvas
-        ref={canvasRef}
-        className="absolute inset-0 w-full h-full"
-        style={{ width: '100%', height: '100%' }}
-      />
-      {/* Avatar overlay */}
-      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-        <div className="relative">
-          <img 
-            src="/avatars/pedro.webp" 
-            alt="Pedro Xavier Avatar"
-            className={`w-16 h-16 rounded-full border shadow-md opacity-90 hover:opacity-100 transition-opacity duration-300 ${
-              isDarkMode 
-                ? 'border-cyan-400/20 shadow-cyan-400/8' 
-                : 'border-cyan-600/30 shadow-cyan-600/12 invert'
-            }`}
-          />
-          {/* Glow effect */}
-          <div className={`absolute inset-0 w-16 h-16 rounded-full animate-pulse blur-sm ${
-            isDarkMode 
-              ? 'bg-cyan-400/8' 
-              : 'bg-cyan-600/12'
-          }`}></div>
-        </div>
-      </div>
-    </div>
-  )
-}
 
 export function PedroXavierProfile() {
   const [currentTime, setCurrentTime] = useState('')
@@ -549,7 +314,20 @@ export function PedroXavierProfile() {
           <div className="animate-in fade-in duration-1000">
             {/* Interactive ASCII Art Header */}
             <div className="text-center mb-8 md:mb-12">
-              <InteractiveASCII isDarkMode={isDarkMode} />
+              <InteractiveASCII 
+                isDarkMode={isDarkMode} 
+                asciiArt={`______________/\\\\\\\\\\\\\____________/\\\_______/\\\____________
+ _____________\/\\\/////////\\\_________\///\\\___/\\\/_________________
+ ____________ _\/\\\_______\/\\\___________\///\\\\\\/_____________________
+   _____________\/\\\\\\\\\\\\\/______________\//\\\\______________________
+   ____________ _\/\\\/////////_________________\/\\\\_____________________
+  _  ___________  _\/\\\__________________________/\\\\\\_____________________
+       ____________ _\/\\\________________________/\\\////\\\_________________
+         _____________\/\\\______________________/\\\/___\///\\\_______________
+           ____________ _\///______________________\///_______\///_______________`}
+                avatarSrc="/avatars/pedro.webp"
+                avatarAlt="Pedro Xavier Avatar"
+              />
               <div className="mt-4 text-gray-300">
                 <div className="text-sm">CREATIVE DIRECTOR • 3D ARTIST</div>
                 <div className="text-xs text-gray-500 mt-2">
